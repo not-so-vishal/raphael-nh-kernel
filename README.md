@@ -1,4 +1,4 @@
-# Raphael NetHunter Kernel (`4.14.357-openela-Linyx-NH`)
+# Raphael NetHunter Kernel for Android 17 (`4.14.357-openela-Linyx-NH`)
 
 GitHub Actions build workflow and prebuilt releases for a **Kali NetHunter** `4.14.357-openela` kernel for **Xiaomi Redmi K20 Pro / Mi 9T Pro (`raphael` / `raphaelin`)**, built with **KernelSU-Next disabled (`CONFIG_KSU=n`)** so **Magisk** stays your root manager cleanly.
 
