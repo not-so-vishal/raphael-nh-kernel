@@ -40,7 +40,15 @@ diff --git a/drivers/bluetooth/btqca.h b/drivers/bluetooth/btqca.h
 diff --git a/drivers/bluetooth/btqca.c b/drivers/bluetooth/btqca.c
 --- a/drivers/bluetooth/btqca.c
 +++ b/drivers/bluetooth/btqca.c
-@@ -42,6 +42,8 @@
+@@ -24,6 +24,7 @@
+ #include <net/bluetooth/hci_core.h>
+ 
+ #include <linux/ctype.h>
++#include <linux/tty.h>
+ 
+ #include "btqca.h"
+ #include "hci_uart.h"
+@@ -42,6 +43,8 @@
  qca_enque_send_callback qca_enq_send_cb;
  
  static u64 qca_bt_version;
@@ -49,7 +57,7 @@ diff --git a/drivers/bluetooth/btqca.c b/drivers/bluetooth/btqca.c
  
  static int wait_for_sending(struct hci_dev *hdev, int count)
  {
-@@ -78,6 +80,12 @@
+@@ -78,6 +81,12 @@
  		return err;
  	}
  
@@ -62,7 +70,7 @@ diff --git a/drivers/bluetooth/btqca.c b/drivers/bluetooth/btqca.c
  	if (skb->data[0] != 0x00) {
  		BT_ERR("%s: Wrong packet received skb->data[0] = 0x%x",
  				hdev->name, skb->data[0]);
-@@ -88,7 +96,8 @@
+@@ -88,7 +97,8 @@
  		ver = (struct qca_version *)(rome_edl->data);
  		cancel_delayed_work(&hdev->cmd_timer);
  		BT_DBG("%s: QCA Got VSE", hdev->name);
@@ -72,7 +80,7 @@ diff --git a/drivers/bluetooth/btqca.c b/drivers/bluetooth/btqca.c
  		hst_edl = (struct edl_hst_event_hdr *)(skb->data);
  		ver = (struct qca_version *)(hst_edl->data);
  		BT_DBG("%s: QCA Got CC", hdev->name);
-@@ -104,9 +113,11 @@
+@@ -104,9 +114,11 @@
  	BT_INFO("%s: ROM    :0x%08x", hdev->name, le16_to_cpu(ver->rome_ver));
  	BT_INFO("%s: SOC    :0x%08x", hdev->name, le32_to_cpu(ver->soc_id));
  
@@ -86,7 +94,7 @@ diff --git a/drivers/bluetooth/btqca.c b/drivers/bluetooth/btqca.c
  
  out:
  	kfree_skb(skb);
-@@ -116,21 +127,107 @@
+@@ -116,21 +128,107 @@
  
  static int qca_reset(struct hci_dev *hdev)
  {
@@ -201,7 +209,7 @@ diff --git a/drivers/bluetooth/btqca.c b/drivers/bluetooth/btqca.c
  }
  
  static void qca_tlv_check_data(struct rome_config *config,
-@@ -138,11 +235,9 @@
+@@ -138,11 +236,9 @@
  {
  	const u8 *data;
  	u32 type_len;
@@ -214,7 +222,7 @@ diff --git a/drivers/bluetooth/btqca.c b/drivers/bluetooth/btqca.c
  
  	tlv = (struct tlv_type_hdr *)fw->data;
  
-@@ -155,6 +250,9 @@
+@@ -155,6 +251,9 @@
  	switch (config->type) {
  	case TLV_TYPE_PATCH:
  		tlv_patch = (struct tlv_type_patch *)tlv->data;
@@ -224,7 +232,7 @@ diff --git a/drivers/bluetooth/btqca.c b/drivers/bluetooth/btqca.c
  		BT_DBG("Total Length\t\t : %d bytes",
  		       le32_to_cpu(tlv_patch->total_size));
  		BT_DBG("Patch Data Length\t : %d bytes",
-@@ -163,8 +261,8 @@
+@@ -163,8 +262,8 @@
  		       tlv_patch->format_version);
  		BT_DBG("Signature Algorithm\t : 0x%x",
  		       tlv_patch->signature);
@@ -235,7 +243,7 @@ diff --git a/drivers/bluetooth/btqca.c b/drivers/bluetooth/btqca.c
  		BT_DBG("Product ID\t\t : 0x%04x",
  		       le16_to_cpu(tlv_patch->product_id));
  		BT_DBG("Rom Build Version\t : 0x%04x",
-@@ -178,59 +276,24 @@
+@@ -178,59 +277,24 @@
  		break;
  
  	case TLV_TYPE_NVM:
@@ -311,7 +319,7 @@ diff --git a/drivers/bluetooth/btqca.c b/drivers/bluetooth/btqca.c
  		}
  		break;
  
-@@ -499,6 +562,92 @@
+@@ -499,6 +563,92 @@
  }
  
  
@@ -404,7 +412,7 @@ diff --git a/drivers/bluetooth/btqca.c b/drivers/bluetooth/btqca.c
  static int qca_download_firmware(struct hci_dev *hdev,
  				  struct rome_config *config)
  {
-@@ -552,7 +701,9 @@
+@@ -552,7 +702,9 @@
  	}
  
  	qca_tlv_check_data(config, fw);
@@ -415,7 +423,7 @@ diff --git a/drivers/bluetooth/btqca.c b/drivers/bluetooth/btqca.c
  		ret = rome_tlv_download_request(hdev, fw, config);
  	else if (qca_bt_version == HST_VER_2_0 || qca_bt_version == GNA_VER_2_0)
  		ret = hst_tlv_download_request(hdev, fw, config);
-@@ -647,35 +798,51 @@
+@@ -647,35 +799,51 @@
  
  	qca_enq_send_cb = callback;
  
@@ -475,7 +483,7 @@ diff --git a/drivers/bluetooth/btqca.c b/drivers/bluetooth/btqca.c
  
  	err = qca_download_firmware(hdev, &config);
  	if (err < 0) {
-@@ -688,15 +855,21 @@
+@@ -688,15 +856,21 @@
  
  	/* Download NVM configuration */
  	config.type = TLV_TYPE_NVM;
