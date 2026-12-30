@@ -50,6 +50,7 @@ jobs:
           git apply --check ../inject.clean.patch
           git apply ../inject.clean.patch
           echo "CLEAN PATCH APPLIED!"
+          printf '\nINCS += $(HDD_INC) $(WMA_INC)\n' >> drivers/staging/qcacld-3.0/Kbuild
 
       - name: Configure AnyKernel3, disable KSU, enable frame injection
         run: |
