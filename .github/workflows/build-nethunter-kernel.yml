@@ -26,24 +26,32 @@ jobs:
           git clone --depth=1 https://github.com/kdrag0n/proton-clang.git toolchain/proton-clang
           git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git AnyKernel3
 
-      - name: Download and test-apply qcacld-3.0 injection patch
+      - name: Download and cleanly apply qcacld-3.0 injection patch
         run: |
           curl -fL -o inject.patch "https://gitlab.com/kalilinux/nethunter/build-scripts/kali-nethunter-kernel/-/raw/main/patches/4.14/add-qcacld-3.0-injection-4.14.patch"
+          python3 - << 'PY'
+          txt = open('inject.patch').read()
+          hunk = """@@ -20476,7 +20650,8 @@ static int __wlan_hdd_cfg80211_join_ibss(struct wiphy *wiphy,
+           \t\t\t\t\t\t params->ssid_len,
+           \t\t\t\t\t\t bssid.bytes, NULL,
+           \t\t\t\t\t\t conn_info_channel,
+          -\t\t\t\t\t\t params->chandef.width);
+          +\t\t\t\t\t\t params->chandef.width,
+          +\t\t\t\t\t\t 0);
+           
+           \tif (0 > status) {
+           \t\thdd_err("connect failed");
+          """
+          assert hunk in txt, "expected already-applied ibss hunk not found"
+          txt = txt.replace(hunk, "")
+          open('inject.clean.patch', 'w').write(txt)
+          PY
           cd kernel
-          if git apply --check ../inject.patch 2>apply_check.err; then
-            echo "CLEAN APPLY!"
-            git apply ../inject.patch
-          else
-            echo "=== APPLY CHECK ERRORS ==="
-            cat apply_check.err
-            echo "=== TRYING patch -p1 --no-backup-if-mismatch ==="
-            patch -p1 --forward --batch < ../inject.patch || true
-            echo "=== REJECTS ==="
-            find . -name '*.rej' -exec sh -c 'echo ">>> $1 <<<"; cat "$1"' _ {} \;
-            exit 1
-          fi
+          git apply --check ../inject.clean.patch
+          git apply ../inject.clean.patch
+          echo "CLEAN PATCH APPLIED!"
 
-      - name: Configure AnyKernel3 and disable KSU
+      - name: Configure AnyKernel3, disable KSU, enable frame injection
         run: |
           cat > AnyKernel3/anykernel.sh << 'AK'
           ### AnyKernel3 Ramdisk Mod Script
