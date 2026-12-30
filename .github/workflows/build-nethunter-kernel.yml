@@ -1,0 +1,101 @@
+name: Build Raphael NetHunter Kernel
+
+on:
+  workflow_dispatch:
+    inputs:
+      disable_ksu:
+        description: 'Disable built-in KernelSU-Next (recommended if keeping Magisk)'
+        type: boolean
+        required: true
+        default: true
+      disable_wext:
+        description: 'Disable CONFIG_CFG80211_WEXT (enable if internal Wi-Fi breaks)'
+        type: boolean
+        required: true
+        default: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/share/boost
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential ccache cpio curl device-tree-compiler \
+            flex git libelf-dev libssl-dev python3 zip
+
+      - name: Clone kernel source, Proton Clang, and AnyKernel3
+        run: |
+          git clone --depth=1 https://github.com/haroldfinthewriter/raphael-nethunter-kernel.git kernel
+          mkdir -p toolchain
+          git clone --depth=1 https://github.com/kdrag0n/proton-clang.git toolchain/proton-clang
+          git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git AnyKernel3
+
+      - name: Configure AnyKernel3 for raphael (A-only, Image-only)
+        run: |
+          cat > AnyKernel3/anykernel.sh << 'EOF'
+          ### AnyKernel3 Ramdisk Mod Script
+          ## osm0sis @ xda-developers
+
+          properties() { '
+          kernel.string=Raphael NetHunter 4.14.357-openela
+          do.devicecheck=1
+          do.modules=0
+          do.systemless=1
+          do.cleanup=1
+          do.cleanuponabort=0
+          device.name1=raphael
+          device.name2=raphaelin
+          device.name3=
+          device.name4=
+          device.name5=
+          supported.versions=
+          supported.patchlevels=
+          supported.vendorpatchlevels=
+          '; }
+
+          boot_attributes() {
+          set_perm_recursive 0 0 755 644 $RAMDISK/*;
+          set_perm_recursive 0 0 750 750 $RAMDISK/init* $RAMDISK/sbin;
+          }
+
+          BLOCK=/dev/block/bootdevice/by-name/boot;
+          IS_SLOT_DEVICE=0;
+          RAMDISK_COMPRESSION=auto;
+          PATCH_VBMETA_FLAG=auto;
+
+          . tools/ak3-core.sh;
+
+          split_boot;
+          flash_boot;
+          EOF
+
+      - name: Adjust NetHunter config options
+        run: |
+          CFG=kernel/nethunter/nethunter.config
+          if [ "${{ inputs.disable_ksu }}" = "true" ]; then
+            printf '\n# CONFIG_KSU is not set\n# CONFIG_KSU_SUSFS is not set\n' >> "$CFG"
+          fi
+          if [ "${{ inputs.disable_wext }}" = "true" ]; then
+            sed -i 's/^CONFIG_CFG80211_WEXT=y/# CONFIG_CFG80211_WEXT is not set/' "$CFG"
+          fi
+
+      - name: Build NetHunter kernel
+        run: |
+          export TOOLCHAIN="$PWD/toolchain/proton-clang"
+          export AK3="$PWD/AnyKernel3"
+          cd kernel
+          ./nethunter/build.sh nethunter
+
+      - name: Upload AnyKernel3 flashable zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: raphael-nethunter-kernel
+          path: kernel/raphael-nethunter-*.zip
+          if-no-files-found: error
