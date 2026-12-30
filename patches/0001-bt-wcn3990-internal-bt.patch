@@ -1,0 +1,692 @@
+diff --git a/drivers/bluetooth/btqca.h b/drivers/bluetooth/btqca.h
+--- a/drivers/bluetooth/btqca.h
++++ b/drivers/bluetooth/btqca.h
+@@ -112,13 +112,24 @@
+ 
+ enum rome_tlv_type {
+ 	TLV_TYPE_PATCH = 1,
+-	TLV_TYPE_NVM
++	TLV_TYPE_NVM,
++	TLV_TYPE_NVM_MERGED = 4
++};
++
++enum rome_tlv_dnld_mode {
++	ROME_SKIP_EVT_NONE = 0x00,
++	ROME_SKIP_EVT_VSE = 0x01,
++	ROME_SKIP_EVT_CC = 0x02,
++	ROME_SKIP_EVT_VSE_CC = 0x03
+ };
+ 
+ struct rome_config {
+ 	u8 type;
+ 	char fwname[64];
+ 	uint8_t user_baud_rate;
++	enum rome_tlv_dnld_mode dnld_mode;
++	bool vse_cc_fw;
++	bool is_cherokee;
+ };
+ 
+ struct edl_event_hdr {
+@@ -160,7 +171,8 @@
+ 	__le32 data_length;
+ 	__u8   format_version;
+ 	__u8   signature;
+-	__le16 reserved1;
++	__u8   download_mode;
++	__u8   reserved1;
+ 	__le16 product_id;
+ 	__le16 rom_build;
+ 	__le16 patch_version;
+diff --git a/drivers/bluetooth/btqca.c b/drivers/bluetooth/btqca.c
+--- a/drivers/bluetooth/btqca.c
++++ b/drivers/bluetooth/btqca.c
+@@ -42,6 +42,8 @@
+ qca_enque_send_callback qca_enq_send_cb;
+ 
+ static u64 qca_bt_version;
++static u32 qca_soc_id;
++static u16 qca_rom_ver;
+ 
+ static int wait_for_sending(struct hci_dev *hdev, int count)
+ {
+@@ -78,6 +80,12 @@
+ 		return err;
+ 	}
+ 
++	if (skb->len < sizeof(*rome_edl) + sizeof(*ver)) {
++		BT_ERR("%s: QCA Version payload too short len %u",
++		       hdev->name, skb->len);
++		err = -EILSEQ;
++		goto out;
++	}
+ 	if (skb->data[0] != 0x00) {
+ 		BT_ERR("%s: Wrong packet received skb->data[0] = 0x%x",
+ 				hdev->name, skb->data[0]);
+@@ -88,7 +96,8 @@
+ 		ver = (struct qca_version *)(rome_edl->data);
+ 		cancel_delayed_work(&hdev->cmd_timer);
+ 		BT_DBG("%s: QCA Got VSE", hdev->name);
+-	} else if (skb->data[1] == EDL_PATCH_VER_RES_EVT) {
++	} else if (skb->data[1] == EDL_PATCH_VER_RES_EVT &&
++		   skb->len >= sizeof(*hst_edl) + sizeof(*ver)) {
+ 		hst_edl = (struct edl_hst_event_hdr *)(skb->data);
+ 		ver = (struct qca_version *)(hst_edl->data);
+ 		BT_DBG("%s: QCA Got CC", hdev->name);
+@@ -104,9 +113,11 @@
+ 	BT_INFO("%s: ROM    :0x%08x", hdev->name, le16_to_cpu(ver->rome_ver));
+ 	BT_INFO("%s: SOC    :0x%08x", hdev->name, le32_to_cpu(ver->soc_id));
+ 
+-	*qca_ver = (((u64)(le32_to_cpu(ver->soc_id)) << 32) |
++	qca_soc_id = le32_to_cpu(ver->soc_id);
++	qca_rom_ver = le16_to_cpu(ver->rome_ver);
++	*qca_ver = (((u64)qca_soc_id << 32) |
+ 		((u64)(le32_to_cpu(ver->product_id) & 0xffffffff) << 16) |
+-		((u64)(le16_to_cpu(ver->rome_ver) & 0xffff)));
++		((u64)(qca_rom_ver & 0xffff)));
+ 
+ out:
+ 	kfree_skb(skb);
+@@ -116,21 +127,107 @@
+ 
+ static int qca_reset(struct hci_dev *hdev)
+ {
++	struct hci_uart *hu = hci_get_drvdata(hdev);
+ 	struct sk_buff *skb;
+-	int err;
++	int err = -ETIMEDOUT;
++	int attempt;
+ 
+ 	BT_DBG("%s: QCA HCI_RESET", hdev->name);
+ 
+-	skb = __hci_cmd_sync(hdev, HCI_OP_RESET, 0, NULL, HCI_INIT_TIMEOUT);
+-	if (IS_ERR(skb)) {
++	/* After patch+NVM download the SoC reboots into the new firmware
++	 * with In-Band Sleep active. Wake it with IBS WAKE_IND (0xFD) and
++	 * retry HCI_RESET if the controller is still settling.
++	 */
++	for (attempt = 1; attempt <= 4; attempt++) {
++		if (hu && hu->tty && hu->tty->ops && hu->tty->ops->write) {
++			static const u8 wake = 0xFD;
++
++			hu->tty->ops->write(hu->tty, &wake, 1);
++			msleep(100);
++		}
++		skb = __hci_cmd_sync(hdev, HCI_OP_RESET, 0, NULL,
++				     msecs_to_jiffies(5000));
++		if (!IS_ERR(skb)) {
++			kfree_skb(skb);
++			BT_INFO("%s: QCA HCI_RESET ok on attempt %d",
++				hdev->name, attempt);
++			return 0;
++		}
+ 		err = PTR_ERR(skb);
+-		BT_ERR("%s: Reset failed (%d)", hdev->name, err);
+-		return err;
++		BT_INFO("%s: QCA Reset attempt %d failed (%d)",
++			hdev->name, attempt, err);
++		msleep(1500);
+ 	}
+ 
+-	kfree_skb(skb);
++	BT_ERR("%s: Reset failed (%d)", hdev->name, err);
++	return err;
++}
+ 
+-	return 0;
++static void qca_tlv_check_nvm_tags(struct rome_config *config,
++				    const u8 *data, int length)
++{
++	u16 tag_id, tag_len;
++	int idx = 0;
++	struct tlv_type_nvm *tlv_nvm;
++
++	while (idx + (int)sizeof(*tlv_nvm) <= length) {
++		tlv_nvm = (struct tlv_type_nvm *)(data + idx);
++		tag_id = le16_to_cpu(tlv_nvm->tag_id);
++		tag_len = le16_to_cpu(tlv_nvm->tag_len);
++		if (idx + (int)sizeof(*tlv_nvm) + tag_len > length)
++			break;
++
++		switch (tag_id) {
++		case EDL_TAG_ID_BD_ADDRESS:
++			if (tag_len >= 6 &&
++			    bacmp(&qca_bdaddr, BDADDR_NONE) != 0)
++				memcpy(tlv_nvm->data, &qca_bdaddr, 6);
++			break;
++
++		case EDL_TAG_ID_HCI:
++			if (config->is_cherokee) {
++				/* Ensure SIBS (bit 0x80) is enabled; keep the
++				 * controller's 3.2M baudrate setting intact.
++				 */
++				if (tag_len >= 1)
++					tlv_nvm->data[0] |= 0x80;
++			} else if (qca_bt_version == ROME_VER_3_2) {
++#ifdef SUPPORT_BT_QCA_SIBS
++				tlv_nvm->data[0] |= 0x80;
++#else
++				tlv_nvm->data[0] &= ~0x80;
++#endif
++				tlv_nvm->data[2] = config->user_baud_rate;
++			} else if (qca_bt_version == HST_VER_2_0 ||
++				   qca_bt_version == GNA_VER_2_0) {
++				tlv_nvm->data[1] = config->user_baud_rate;
++			}
++			break;
++
++		case EDL_TAG_ID_DEEP_SLEEP:
++			if (config->is_cherokee) {
++				/* Keep deep sleep off so UART uses polite IBS */
++				if (tag_len >= 1)
++					tlv_nvm->data[0] &= ~0x01;
++			} else {
++#ifdef SUPPORT_BT_QCA_SIBS
++				tlv_nvm->data[0] |= 0x01;
++#else
++				tlv_nvm->data[0] &= ~0x01;
++#endif
++				if (qca_bt_version == HST_VER_2_0 ||
++				    qca_bt_version == GNA_VER_2_0)
++#ifdef SUPPORT_BT_QCA_SIBS
++					tlv_nvm->data[1] |= 0x01;
++#else
++					tlv_nvm->data[1] &= ~0x01;
++#endif
++			}
++			break;
++		}
++
++		idx += sizeof(*tlv_nvm) + tag_len;
++	}
+ }
+ 
+ static void qca_tlv_check_data(struct rome_config *config,
+@@ -138,11 +235,9 @@
+ {
+ 	const u8 *data;
+ 	u32 type_len;
+-	u16 tag_id, tag_len;
+-	int idx, length;
++	int length, pos = 0;
+ 	struct tlv_type_hdr *tlv;
+ 	struct tlv_type_patch *tlv_patch;
+-	struct tlv_type_nvm *tlv_nvm;
+ 
+ 	tlv = (struct tlv_type_hdr *)fw->data;
+ 
+@@ -155,6 +250,9 @@
+ 	switch (config->type) {
+ 	case TLV_TYPE_PATCH:
+ 		tlv_patch = (struct tlv_type_patch *)tlv->data;
++		config->dnld_mode = tlv_patch->download_mode;
++		config->vse_cc_fw = (tlv_patch->download_mode ==
++				     ROME_SKIP_EVT_VSE_CC);
+ 		BT_DBG("Total Length\t\t : %d bytes",
+ 		       le32_to_cpu(tlv_patch->total_size));
+ 		BT_DBG("Patch Data Length\t : %d bytes",
+@@ -163,8 +261,8 @@
+ 		       tlv_patch->format_version);
+ 		BT_DBG("Signature Algorithm\t : 0x%x",
+ 		       tlv_patch->signature);
+-		BT_DBG("Reserved\t\t : 0x%x",
+-		       le16_to_cpu(tlv_patch->reserved1));
++		BT_DBG("Download Mode\t\t : 0x%x",
++		       tlv_patch->download_mode);
+ 		BT_DBG("Product ID\t\t : 0x%04x",
+ 		       le16_to_cpu(tlv_patch->product_id));
+ 		BT_DBG("Rom Build Version\t : 0x%04x",
+@@ -178,59 +276,24 @@
+ 		break;
+ 
+ 	case TLV_TYPE_NVM:
+-		idx = 0;
++		config->dnld_mode = ROME_SKIP_EVT_NONE;
+ 		data = tlv->data;
+-		while (idx < length) {
+-			tlv_nvm = (struct tlv_type_nvm *)(data + idx);
+-
+-			tag_id = le16_to_cpu(tlv_nvm->tag_id);
+-			tag_len = le16_to_cpu(tlv_nvm->tag_len);
+-
+-			/* Update NVM tags as needed */
+-			switch (tag_id) {
+-			case EDL_TAG_ID_BD_ADDRESS:
+-				if (bacmp(&qca_bdaddr, BDADDR_NONE) != 0)
+-					memcpy(tlv_nvm->data, &qca_bdaddr, 6);
+-				break;
+-
+-			case EDL_TAG_ID_HCI:
+-				if (qca_bt_version == ROME_VER_3_2) {
+-				/* enable/disable software inband sleep */
+-#ifdef SUPPORT_BT_QCA_SIBS
+-					tlv_nvm->data[0] |= 0x80;
+-#else
+-					tlv_nvm->data[0] &= ~0x80;
+-#endif
+-					/* UART Baud Rate */
+-					tlv_nvm->data[2] =
+-						config->user_baud_rate;
+-				} else if (qca_bt_version == HST_VER_2_0 ||
+-						qca_bt_version == GNA_VER_2_0)
+-					tlv_nvm->data[1] =
+-						config->user_baud_rate;
+-				break;
+-
+-			case EDL_TAG_ID_DEEP_SLEEP:
+-			/* Sleep enable mask
+-			 * enabling/disabling deep sleep feature on controller.
+-			 */
+-#ifdef SUPPORT_BT_QCA_SIBS
+-				tlv_nvm->data[0] |= 0x01;
+-#else
+-				tlv_nvm->data[0] &= ~0x01;
+-#endif
+-				/* enable software inband sleep */
+-				if (qca_bt_version == HST_VER_2_0 ||
+-					qca_bt_version == GNA_VER_2_0)
+-#ifdef SUPPORT_BT_QCA_SIBS
+-					tlv_nvm->data[1] |= 0x01;
+-#else
+-					tlv_nvm->data[1] &= ~0x01;
+-#endif
+-				break;
++		if ((type_len & 0xff) == TLV_TYPE_NVM_MERGED) {
++			while (pos + (int)sizeof(*tlv) <= length) {
++				struct tlv_type_hdr *sub =
++					(struct tlv_type_hdr *)(data + pos);
++				u32 sub_tl = le32_to_cpu(sub->type_len);
++				int sub_len = (sub_tl >> 8) & 0x00ffffff;
++
++				if (sub_len <= 0 ||
++				    pos + (int)sizeof(*sub) + sub_len > length)
++					break;
++				qca_tlv_check_nvm_tags(config, sub->data,
++						       sub_len);
++				pos += sizeof(*sub) + sub_len;
+ 			}
+-
+-			idx += (sizeof(u16) + sizeof(u16) + 8 + tag_len);
++		} else {
++			qca_tlv_check_nvm_tags(config, data, length);
+ 		}
+ 		break;
+ 
+@@ -499,6 +562,92 @@
+ }
+ 
+ 
++static int cherokee_tlv_send_segment_cc(struct hci_dev *hdev, int idx,
++					int seg_size, const u8 *data)
++{
++	struct sk_buff *skb;
++	u8 cmd[MAX_SIZE_PER_TLV_SEGMENT + 2];
++	int err = 0;
++
++	BT_DBG("%s: Cherokee CC segment #%d size %d", hdev->name,
++	       idx, seg_size);
++
++	cmd[0] = EDL_PATCH_TLV_REQ_CMD;
++	cmd[1] = seg_size;
++	memcpy(cmd + 2, data, seg_size);
++
++	skb = __hci_cmd_sync(hdev, EDL_PATCH_CMD_OPCODE, seg_size + 2, cmd,
++			     msecs_to_jiffies(30000));
++	if (IS_ERR(skb)) {
++		err = PTR_ERR(skb);
++		BT_ERR("%s: Failed to send TLV segment (%d)", hdev->name, err);
++		return err;
++	}
++	if (skb->len > 0 && skb->data[0] != 0x00) {
++		BT_ERR("%s: TLV CC ack status error 0x%02x", hdev->name,
++		       skb->data[0]);
++		err = -EIO;
++	}
++	kfree_skb(skb);
++	return err;
++}
++
++static int cherokee_tlv_download_request(struct hci_dev *hdev,
++		const struct firmware *fw, struct rome_config *config)
++{
++	const u8 *buffer, *data;
++	int total_segment, remain_size, last_idx;
++	int ret, i;
++
++	if (!fw || !fw->data)
++		return -EINVAL;
++
++	total_segment = fw->size / MAX_SIZE_PER_TLV_SEGMENT;
++	remain_size = fw->size % MAX_SIZE_PER_TLV_SEGMENT;
++	last_idx = remain_size ? total_segment : total_segment - 1;
++
++	BT_INFO("%s: Total segment num %d remain size %d total size %zu",
++		hdev->name, total_segment, remain_size, fw->size);
++
++	data = fw->data;
++	if (config->type == TLV_TYPE_PATCH && config->vse_cc_fw) {
++		for (i = 0; i < last_idx; i++) {
++			buffer = data + i * MAX_SIZE_PER_TLV_SEGMENT;
++			ret = qca_tlv_send_segment_optimised(hdev, i,
++					MAX_SIZE_PER_TLV_SEGMENT, buffer);
++			if (ret < 0)
++				return -EIO;
++		}
++		buffer = data + last_idx * MAX_SIZE_PER_TLV_SEGMENT;
++		return cherokee_tlv_send_segment_cc(hdev, last_idx,
++				remain_size ? remain_size : MAX_SIZE_PER_TLV_SEGMENT,
++				buffer);
++	}
++
++	/* NVM (or non-VSE_CC patch): send synchronously segment-by-segment */
++	for (i = 0; i < total_segment; i++) {
++		buffer = data + i * MAX_SIZE_PER_TLV_SEGMENT;
++		ret = config->vse_cc_fw ?
++			cherokee_tlv_send_segment_cc(hdev, i,
++				MAX_SIZE_PER_TLV_SEGMENT, buffer) :
++			rome_tlv_send_segment_sync(hdev, i,
++				MAX_SIZE_PER_TLV_SEGMENT, buffer);
++		if (ret < 0)
++			return -EIO;
++	}
++	if (remain_size) {
++		buffer = data + total_segment * MAX_SIZE_PER_TLV_SEGMENT;
++		ret = config->vse_cc_fw ?
++			cherokee_tlv_send_segment_cc(hdev, total_segment,
++				remain_size, buffer) :
++			rome_tlv_send_segment_sync(hdev, total_segment,
++				remain_size, buffer);
++		if (ret < 0)
++			return -EIO;
++	}
++	return 0;
++}
++
+ static int qca_download_firmware(struct hci_dev *hdev,
+ 				  struct rome_config *config)
+ {
+@@ -552,7 +701,9 @@
+ 	}
+ 
+ 	qca_tlv_check_data(config, fw);
+-	if (qca_bt_version == ROME_VER_3_2)
++	if (config->is_cherokee)
++		ret = cherokee_tlv_download_request(hdev, fw, config);
++	else if (qca_bt_version == ROME_VER_3_2)
+ 		ret = rome_tlv_download_request(hdev, fw, config);
+ 	else if (qca_bt_version == HST_VER_2_0 || qca_bt_version == GNA_VER_2_0)
+ 		ret = hst_tlv_download_request(hdev, fw, config);
+@@ -647,35 +798,51 @@
+ 
+ 	qca_enq_send_cb = callback;
+ 
++	memset(&config, 0, sizeof(config));
+ 	config.user_baud_rate = baudrate;
+ 
+ 	qca_get_bda(hdev, qca_bda, &qca_bdaddr);
+ 
+ 	err = qca_patch_ver_req(hdev, &qca_ver);
+ 	if (err < 0 || qca_ver == 0) {
+-		BT_ERR("%s: Failed to get version 0x%x", hdev->name, err);
++		BT_ERR("%s: Failed to get version (%d)", hdev->name, err);
+ 		return err;
+ 	}
+ 
+-	if (!(qca_ver == ROME_VER_3_2 || qca_ver == HST_VER_2_0 ||
+-			qca_ver == GNA_VER_2_0)) {
+-		BT_ERR("%s: Not supported chip version 0x%x",
+-						hdev->name, qca_ver);
++	if (qca_ver == ROME_VER_3_2 || qca_ver == HST_VER_2_0 ||
++	    qca_ver == GNA_VER_2_0) {
++		config.is_cherokee = false;
++	} else if ((qca_soc_id & 0xffff0000) == 0x40010000 ||
++		   (qca_soc_id & 0xffff0000) == 0x40020000 ||
++		   qca_rom_ver == 0x0200 || qca_rom_ver == 0x0201 ||
++		   qca_rom_ver == 0x0302) {
++		config.is_cherokee = true;
++		BT_INFO("%s: Detected Cherokee WCN399x (soc=0x%08x rom=0x%04x)",
++			hdev->name, qca_soc_id, qca_rom_ver);
++	} else {
++		BT_ERR("%s: Not supported chip version 0x%llx",
++		       hdev->name, qca_ver);
+ 		return -EUNATCH;
+ 	}
+ 
+ 	qca_bt_version = qca_ver;
+ 	/* Download rampatch file */
+ 	config.type = TLV_TYPE_PATCH;
+-	if (qca_ver == ROME_VER_3_2)
++	if (config.is_cherokee) {
++		const char *fw_name = (qca_rom_ver == 0x0200) ? "qca/crbtfw20.tlv" :
++				      (qca_rom_ver == 0x0302) ? "qca/crbtfw32.tlv" :
++				      "qca/crbtfw21.tlv";
++		snprintf(config.fwname, sizeof(config.fwname), "%s", fw_name);
++	} else if (qca_ver == ROME_VER_3_2) {
+ 		snprintf(config.fwname, sizeof(config.fwname),
+ 					"image/btfw32.tlv");
+-	else if (qca_ver == HST_VER_2_0)
++	} else if (qca_ver == HST_VER_2_0) {
+ 		snprintf(config.fwname, sizeof(config.fwname),
+ 					"image/htbtfw20.tlv");
+-	else if (qca_ver == GNA_VER_2_0)
++	} else if (qca_ver == GNA_VER_2_0) {
+ 		snprintf(config.fwname, sizeof(config.fwname),
+ 					"image/gnbtfw20.tlv");
++	}
+ 
+ 	err = qca_download_firmware(hdev, &config);
+ 	if (err < 0) {
+@@ -688,15 +855,21 @@
+ 
+ 	/* Download NVM configuration */
+ 	config.type = TLV_TYPE_NVM;
+-	if (qca_ver == ROME_VER_3_2)
++	if (config.is_cherokee) {
++		const char *nv_name = (qca_rom_ver == 0x0200) ? "qca/crnv20.bin" :
++				      (qca_rom_ver == 0x0302) ? "qca/crnv32.bin" :
++				      "qca/crnv21.bin";
++		snprintf(config.fwname, sizeof(config.fwname), "%s", nv_name);
++	} else if (qca_ver == ROME_VER_3_2) {
+ 		snprintf(config.fwname, sizeof(config.fwname),
+ 					"image/btnv32.bin");
+-	else if (qca_ver == HST_VER_2_0)
++	} else if (qca_ver == HST_VER_2_0) {
+ 		snprintf(config.fwname, sizeof(config.fwname),
+ 					 "image/htnv20.bin");
+-	else if (qca_ver == GNA_VER_2_0)
++	} else if (qca_ver == GNA_VER_2_0) {
+ 		snprintf(config.fwname, sizeof(config.fwname),
+ 					 "image/gnnv20.bin");
++	}
+ 
+ 	err = qca_download_firmware(hdev, &config);
+ 	if (err < 0) {
+diff --git a/drivers/bluetooth/hci_qca.c b/drivers/bluetooth/hci_qca.c
+--- a/drivers/bluetooth/hci_qca.c
++++ b/drivers/bluetooth/hci_qca.c
+@@ -49,7 +49,14 @@
+ 
+ #define IBS_WAKE_RETRANS_TIMEOUT_MS	100
+ #define IBS_TX_IDLE_TIMEOUT_MS		2000
+-#define BAUDRATE_SETTLE_TIMEOUT_MS	100
++#define BAUDRATE_SETTLE_TIMEOUT_MS	300
++#define IBS_AWAKE_HOLD_MS		80
++#define IBS_KEEPALIVE_MS		50
++#define QCA_DEBUG_HANDLE		0x0EDC
++
++static unsigned int qca_keepalive;
++module_param_named(keepalive, qca_keepalive, uint, 0644);
++MODULE_PARM_DESC(keepalive, "Keep the controller awake with IBS wake indicators while in use");
+ 
+ /* HCI_IBS transmit side sleep protocol states */
+ enum tx_ibs_states {
+@@ -87,6 +94,8 @@
+ 	u32 tx_idle_delay;
+ 	struct timer_list wake_retrans_timer;
+ 	u32 wake_retrans;
++	unsigned long tx_active_jif;
++	struct timer_list keepalive_timer;
+ 	struct workqueue_struct *workqueue;
+ 	struct work_struct ws_awake_rx;
+ 	struct work_struct ws_awake_device;
+@@ -393,6 +402,33 @@
+ 		hci_uart_tx_wakeup(hu);
+ }
+ 
++static void hci_ibs_keepalive(unsigned long arg)
++{
++	struct hci_uart *hu = (struct hci_uart *)arg;
++	struct qca_data *qca = hu->priv;
++	unsigned long flags;
++
++	if (!hu || !qca)
++		return;
++
++	spin_lock_irqsave(&qca->hci_ibs_lock, flags);
++
++	if (test_bit(STATE_IN_BAND_SLEEP_ENABLED, &qca->flags) && qca_keepalive) {
++		send_hci_ibs_cmd(HCI_IBS_WAKE_IND, hu);
++		qca->ibs_sent_wakes++;
++		qca->tx_active_jif = jiffies;
++		mod_timer(&qca->keepalive_timer,
++			  jiffies + msecs_to_jiffies(IBS_KEEPALIVE_MS));
++		if (qca->tx_ibs_state == HCI_IBS_TX_AWAKE)
++			mod_timer(&qca->tx_idle_timer,
++				  jiffies + msecs_to_jiffies(qca->tx_idle_delay));
++	}
++
++	spin_unlock_irqrestore(&qca->hci_ibs_lock, flags);
++
++	hci_uart_tx_wakeup(hu);
++}
++
+ /* Initialize protocol */
+ static int qca_open(struct hci_uart *hu)
+ {
+@@ -421,9 +457,9 @@
+ 
+ 	qca->hu = hu;
+ 
+-	/* Assume we start with both sides asleep -- extra wakes OK */
+ 	qca->tx_ibs_state = HCI_IBS_TX_ASLEEP;
+-	qca->rx_ibs_state = HCI_IBS_RX_ASLEEP;
++	qca->rx_ibs_state = HCI_IBS_RX_AWAKE;
++	qca->tx_active_jif = jiffies;
+ 
+ 	/* clocks actually on, but we start votes off */
+ 	qca->tx_vote = false;
+@@ -455,6 +491,8 @@
+ 	setup_timer(&qca->tx_idle_timer, hci_ibs_tx_idle_timeout, (u_long)hu);
+ 	qca->tx_idle_delay = IBS_TX_IDLE_TIMEOUT_MS;
+ 
++	setup_timer(&qca->keepalive_timer, hci_ibs_keepalive, (u_long)hu);
++
+ 	BT_DBG("HCI_UART_QCA open, tx_idle_delay=%u, wake_retrans=%u",
+ 	       qca->tx_idle_delay, qca->wake_retrans);
+ 
+@@ -541,6 +579,7 @@
+ 	skb_queue_purge(&qca->txq);
+ 	del_timer(&qca->tx_idle_timer);
+ 	del_timer(&qca->wake_retrans_timer);
++	del_timer_sync(&qca->keepalive_timer);
+ 	destroy_workqueue(qca->workqueue);
+ 	qca->hu = NULL;
+ 
+@@ -664,10 +703,18 @@
+ 		idle_delay = msecs_to_jiffies(qca->tx_idle_delay);
+ 		mod_timer(&qca->tx_idle_timer, jiffies + idle_delay);
+ 		qca->tx_ibs_state = HCI_IBS_TX_AWAKE;
++		qca->tx_active_jif = jiffies;
+ 		break;
+ 
+ 	case HCI_IBS_TX_ASLEEP:
+-		/* Fall through */
++		while ((skb = skb_dequeue(&qca->tx_wait_q)))
++			skb_queue_tail(&qca->txq, skb);
++
++		idle_delay = msecs_to_jiffies(qca->tx_idle_delay);
++		mod_timer(&qca->tx_idle_timer, jiffies + idle_delay);
++		qca->tx_ibs_state = HCI_IBS_TX_AWAKE;
++		qca->tx_active_jif = jiffies;
++		break;
+ 
+ 	default:
+ 		BT_ERR("Received HCI_IBS_WAKE_ACK in tx state %d",
+@@ -708,11 +755,17 @@
+ 	/* Act according to current state */
+ 	switch (qca->tx_ibs_state) {
+ 	case HCI_IBS_TX_AWAKE:
+-		BT_DBG("Device awake, sending normally");
+-		skb_queue_tail(&qca->txq, skb);
+-		idle_delay = msecs_to_jiffies(qca->tx_idle_delay);
+-		mod_timer(&qca->tx_idle_timer, jiffies + idle_delay);
+-		break;
++		if (time_before(jiffies, qca->tx_active_jif +
++				msecs_to_jiffies(IBS_AWAKE_HOLD_MS))) {
++			BT_DBG("Device awake, sending normally");
++			skb_queue_tail(&qca->txq, skb);
++			qca->tx_active_jif = jiffies;
++			idle_delay = msecs_to_jiffies(qca->tx_idle_delay);
++			mod_timer(&qca->tx_idle_timer, jiffies + idle_delay);
++			break;
++		}
++		del_timer(&qca->tx_idle_timer);
++		/* fall through */
+ 
+ 	case HCI_IBS_TX_ASLEEP:
+ 		BT_DBG("Device asleep, waking up and queueing packet");
+@@ -812,8 +865,23 @@
+ 	.lsize = 0, \
+ 	.maxlen = HCI_MAX_IBS_SIZE
+ 
++static int qca_recv_acl(struct hci_dev *hdev, struct sk_buff *skb)
++{
++	struct hci_acl_hdr *hdr = (void *)skb->data;
++
++	if (unlikely(hci_handle(__le16_to_cpu(hdr->handle)) ==
++		     QCA_DEBUG_HANDLE)) {
++		bt_cb(skb)->incoming = 1;
++		hci_send_to_monitor(hdev, skb);
++		kfree_skb(skb);
++		return 0;
++	}
++
++	return hci_recv_frame(hdev, skb);
++}
++
+ static const struct h4_recv_pkt qca_recv_pkts[] = {
+-	{ H4_RECV_ACL,             .recv = hci_recv_frame    },
++	{ H4_RECV_ACL,             .recv = qca_recv_acl      },
+ 	{ H4_RECV_SCO,             .recv = hci_recv_frame    },
+ 	{ H4_RECV_EVENT,           .recv = hci_recv_frame    },
+ 	{ QCA_IBS_WAKE_IND_EVENT,  .recv = qca_ibs_wake_ind  },
+@@ -950,6 +1018,7 @@
+ 
+ 	/* Patch downloading has to be done without IBS mode */
+ 	clear_bit(STATE_IN_BAND_SLEEP_ENABLED, &qca->flags);
++	del_timer_sync(&qca->keepalive_timer);
+ 
+ 	/* Setup initial baudrate */
+ 	speed = 0;
+@@ -984,10 +1053,11 @@
+ 	/* Setup patch / NVM configurations */
+ 	ret = qca_uart_setup_rome(hdev, qca_baudrate, qca_enqueue_and_send);
+ 	if (!ret) {
+-#ifdef SUPPORT_BT_QCA_SIBS
+ 		set_bit(STATE_IN_BAND_SLEEP_ENABLED, &qca->flags);
+-#endif
+ 		qca_debugfs_init(hdev);
++		if (qca_keepalive)
++			mod_timer(&qca->keepalive_timer,
++				  jiffies + msecs_to_jiffies(IBS_KEEPALIVE_MS));
+ 	} else if (ret == -ENOENT) {
+ 		/* No patch/nvm-config found, run with original fw/config */
+ 		ret = 0;
+@@ -1010,7 +1080,7 @@
+ 	.name		= "QCA",
+ 	.manufacturer	= 29,
+ 	.init_speed	= 115200,
+-	.oper_speed	= 3000000,
++	.oper_speed	= 3200000,
+ 	.open		= qca_open,
+ 	.close		= qca_close,
+ 	.flush		= qca_flush,
