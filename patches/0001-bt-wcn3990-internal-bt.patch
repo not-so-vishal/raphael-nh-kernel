@@ -86,7 +86,7 @@ diff --git a/drivers/bluetooth/btqca.h b/drivers/bluetooth/btqca.h
 diff --git a/drivers/bluetooth/btqca.c b/drivers/bluetooth/btqca.c
 --- a/drivers/bluetooth/btqca.c
 +++ b/drivers/bluetooth/btqca.c
-@@ -24,6 +24,7 @@
+@@ -24,14 +24,15 @@
  #include <net/bluetooth/hci_core.h>
  
  #include <linux/ctype.h>
@@ -94,6 +94,16 @@ diff --git a/drivers/bluetooth/btqca.c b/drivers/bluetooth/btqca.c
  
  #include "btqca.h"
  #include "hci_uart.h"
+ 
+ #define VERSION "0.1"
+ 
+-#define MAX_PATCH_FILE_SIZE (200*1024)
+-#define MAX_NVM_FILE_SIZE   (10*1024)
++#define MAX_PATCH_FILE_SIZE (512*1024)
++#define MAX_NVM_FILE_SIZE   (64*1024)
+ 
+ #define QCA_BT_ADDR_FORMAT	"%04x:%02x:%06x"
+ 
 @@ -42,6 +43,8 @@
  qca_enque_send_callback qca_enq_send_cb;
  
