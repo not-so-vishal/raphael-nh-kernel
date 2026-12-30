@@ -50,7 +50,15 @@ jobs:
           git apply --check ../inject.clean.patch
           git apply ../inject.clean.patch
           echo "CLEAN PATCH APPLIED!"
-          printf '\nINCS += $(HDD_INC) $(WMA_INC)\n' >> drivers/staging/qcacld-3.0/Kbuild
+          printf '\nccflags-y += $(HDD_INC) $(WMA_INC)\n' >> drivers/staging/qcacld-3.0/Kbuild
+          for h in drivers/staging/qcacld-3.0/core/hdd/inc/*.h; do
+            b=$(basename "$h")
+            [ -e "drivers/staging/qcacld-3.0/inc/$b" ] || ln -s "../core/hdd/inc/$b" "drivers/staging/qcacld-3.0/inc/$b"
+          done
+          for h in drivers/staging/qcacld-3.0/core/wma/inc/*.h; do
+            b=$(basename "$h")
+            [ -e "drivers/staging/qcacld-3.0/inc/$b" ] || ln -s "../core/wma/inc/$b" "drivers/staging/qcacld-3.0/inc/$b"
+          done
 
       - name: Configure AnyKernel3, disable KSU, enable frame injection
         run: |
