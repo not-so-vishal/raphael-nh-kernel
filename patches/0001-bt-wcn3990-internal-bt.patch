@@ -1,7 +1,17 @@
 diff --git a/drivers/bluetooth/btqca.h b/drivers/bluetooth/btqca.h
 --- a/drivers/bluetooth/btqca.h
 +++ b/drivers/bluetooth/btqca.h
-@@ -112,13 +112,24 @@
+@@ -38,6 +38,9 @@
+ #define EDL_TAG_ID_HCI			(17)
+ #define EDL_TAG_ID_DEEP_SLEEP		(27)
+ 
++#define QCA_WCN3990_POWERON_PULSE	0xFC
++#define QCA_WCN3990_POWEROFF_PULSE	0xC0
++
+ #define QCA_BT_VER(s, p, b) (((u64)(s) << 32) | ((u64)(p & 0xffff) << 16) \
+ 				| ((u64)(b & 0xffff)))
+ 
+@@ -112,13 +115,24 @@
  
  enum rome_tlv_type {
  	TLV_TYPE_PATCH = 1,
@@ -27,7 +37,7 @@ diff --git a/drivers/bluetooth/btqca.h b/drivers/bluetooth/btqca.h
  };
  
  struct edl_event_hdr {
-@@ -160,7 +171,8 @@
+@@ -160,7 +174,8 @@
  	__le32 data_length;
  	__u8   format_version;
  	__u8   signature;
@@ -37,6 +47,42 @@ diff --git a/drivers/bluetooth/btqca.h b/drivers/bluetooth/btqca.h
  	__le16 product_id;
  	__le16 rom_build;
  	__le16 patch_version;
+@@ -187,8 +202,12 @@
+ #if IS_ENABLED(CONFIG_BT_QCA)
+ 
+ int qca_set_bdaddr_rome(struct hci_dev *hdev, const bdaddr_t *bdaddr);
++int qca_patch_ver_req(struct hci_dev *hdev, u64 *qca_ver);
+ int qca_uart_setup_rome(struct hci_dev *hdev, uint8_t baudrate,
+ 					qca_enque_send_callback callback);
++int qca_uart_setup_soc(struct hci_dev *hdev, uint8_t baudrate,
++					qca_enque_send_callback callback,
++					u64 pre_ver);
+ 
+ #else
+ 
+@@ -197,10 +216,22 @@
+ 	return -EOPNOTSUPP;
+ }
+ 
++static inline int qca_patch_ver_req(struct hci_dev *hdev, u64 *qca_ver)
++{
++	return -EOPNOTSUPP;
++}
++
+ static inline int qca_uart_setup_rome(struct hci_dev *hdev, int speed,
+ 					qca_enque_send_callback callback)
+ {
+ 	return -EOPNOTSUPP;
+ }
++
++static inline int qca_uart_setup_soc(struct hci_dev *hdev, uint8_t baudrate,
++					qca_enque_send_callback callback,
++					u64 pre_ver)
++{
++	return -EOPNOTSUPP;
++}
+ 
+ #endif
 diff --git a/drivers/bluetooth/btqca.c b/drivers/bluetooth/btqca.c
 --- a/drivers/bluetooth/btqca.c
 +++ b/drivers/bluetooth/btqca.c
@@ -57,6 +103,15 @@ diff --git a/drivers/bluetooth/btqca.c b/drivers/bluetooth/btqca.c
  
  static int wait_for_sending(struct hci_dev *hdev, int count)
  {
+@@ -57,7 +60,7 @@
+ 	return 0;
+ }
+ 
+-static int qca_patch_ver_req(struct hci_dev *hdev, u64 *qca_ver)
++int qca_patch_ver_req(struct hci_dev *hdev, u64 *qca_ver)
+ {
+ 	struct sk_buff *skb;
+ 	struct edl_hst_event_hdr *hst_edl;
 @@ -78,6 +81,12 @@
  		return err;
  	}
@@ -80,7 +135,7 @@ diff --git a/drivers/bluetooth/btqca.c b/drivers/bluetooth/btqca.c
  		hst_edl = (struct edl_hst_event_hdr *)(skb->data);
  		ver = (struct qca_version *)(hst_edl->data);
  		BT_DBG("%s: QCA Got CC", hdev->name);
-@@ -104,9 +114,11 @@
+@@ -104,33 +114,114 @@
  	BT_INFO("%s: ROM    :0x%08x", hdev->name, le16_to_cpu(ver->rome_ver));
  	BT_INFO("%s: SOC    :0x%08x", hdev->name, le32_to_cpu(ver->soc_id));
  
@@ -94,7 +149,10 @@ diff --git a/drivers/bluetooth/btqca.c b/drivers/bluetooth/btqca.c
  
  out:
  	kfree_skb(skb);
-@@ -116,21 +128,107 @@
+ 
+ 	return err;
+ }
++EXPORT_SYMBOL_GPL(qca_patch_ver_req);
  
  static int qca_reset(struct hci_dev *hdev)
  {
@@ -108,10 +166,6 @@ diff --git a/drivers/bluetooth/btqca.c b/drivers/bluetooth/btqca.c
  
 -	skb = __hci_cmd_sync(hdev, HCI_OP_RESET, 0, NULL, HCI_INIT_TIMEOUT);
 -	if (IS_ERR(skb)) {
-+	/* After patch+NVM download the SoC reboots into the new firmware
-+	 * with In-Band Sleep active. Wake it with IBS WAKE_IND (0xFD) and
-+	 * retry HCI_RESET if the controller is still settling.
-+	 */
 +	for (attempt = 1; attempt <= 4; attempt++) {
 +		if (hu && hu->tty && hu->tty->ops && hu->tty->ops->write) {
 +			static const u8 wake = 0xFD;
@@ -164,9 +218,6 @@ diff --git a/drivers/bluetooth/btqca.c b/drivers/bluetooth/btqca.c
 +
 +		case EDL_TAG_ID_HCI:
 +			if (config->is_cherokee) {
-+				/* Ensure SIBS (bit 0x80) is enabled; keep the
-+				 * controller's 3.2M baudrate setting intact.
-+				 */
 +				if (tag_len >= 1)
 +					tlv_nvm->data[0] |= 0x80;
 +			} else if (qca_bt_version == ROME_VER_3_2) {
@@ -184,7 +235,6 @@ diff --git a/drivers/bluetooth/btqca.c b/drivers/bluetooth/btqca.c
 +
 +		case EDL_TAG_ID_DEEP_SLEEP:
 +			if (config->is_cherokee) {
-+				/* Keep deep sleep off so UART uses polite IBS */
 +				if (tag_len >= 1)
 +					tlv_nvm->data[0] &= ~0x01;
 +			} else {
@@ -209,7 +259,7 @@ diff --git a/drivers/bluetooth/btqca.c b/drivers/bluetooth/btqca.c
  }
  
  static void qca_tlv_check_data(struct rome_config *config,
-@@ -138,11 +236,9 @@
+@@ -138,11 +229,9 @@
  {
  	const u8 *data;
  	u32 type_len;
@@ -222,7 +272,7 @@ diff --git a/drivers/bluetooth/btqca.c b/drivers/bluetooth/btqca.c
  
  	tlv = (struct tlv_type_hdr *)fw->data;
  
-@@ -155,6 +251,9 @@
+@@ -155,6 +244,9 @@
  	switch (config->type) {
  	case TLV_TYPE_PATCH:
  		tlv_patch = (struct tlv_type_patch *)tlv->data;
@@ -232,7 +282,7 @@ diff --git a/drivers/bluetooth/btqca.c b/drivers/bluetooth/btqca.c
  		BT_DBG("Total Length\t\t : %d bytes",
  		       le32_to_cpu(tlv_patch->total_size));
  		BT_DBG("Patch Data Length\t : %d bytes",
-@@ -163,8 +262,8 @@
+@@ -163,8 +255,8 @@
  		       tlv_patch->format_version);
  		BT_DBG("Signature Algorithm\t : 0x%x",
  		       tlv_patch->signature);
@@ -243,7 +293,7 @@ diff --git a/drivers/bluetooth/btqca.c b/drivers/bluetooth/btqca.c
  		BT_DBG("Product ID\t\t : 0x%04x",
  		       le16_to_cpu(tlv_patch->product_id));
  		BT_DBG("Rom Build Version\t : 0x%04x",
-@@ -178,59 +277,24 @@
+@@ -178,59 +270,24 @@
  		break;
  
  	case TLV_TYPE_NVM:
@@ -319,7 +369,7 @@ diff --git a/drivers/bluetooth/btqca.c b/drivers/bluetooth/btqca.c
  		}
  		break;
  
-@@ -499,6 +563,92 @@
+@@ -499,6 +556,91 @@
  }
  
  
@@ -385,7 +435,6 @@ diff --git a/drivers/bluetooth/btqca.c b/drivers/bluetooth/btqca.c
 +				buffer);
 +	}
 +
-+	/* NVM (or non-VSE_CC patch): send synchronously segment-by-segment */
 +	for (i = 0; i < total_segment; i++) {
 +		buffer = data + i * MAX_SIZE_PER_TLV_SEGMENT;
 +		ret = config->vse_cc_fw ?
@@ -412,7 +461,7 @@ diff --git a/drivers/bluetooth/btqca.c b/drivers/bluetooth/btqca.c
  static int qca_download_firmware(struct hci_dev *hdev,
  				  struct rome_config *config)
  {
-@@ -552,7 +702,9 @@
+@@ -552,7 +694,9 @@
  	}
  
  	qca_tlv_check_data(config, fw);
@@ -423,7 +472,23 @@ diff --git a/drivers/bluetooth/btqca.c b/drivers/bluetooth/btqca.c
  		ret = rome_tlv_download_request(hdev, fw, config);
  	else if (qca_bt_version == HST_VER_2_0 || qca_bt_version == GNA_VER_2_0)
  		ret = hst_tlv_download_request(hdev, fw, config);
-@@ -647,35 +799,51 @@
+@@ -631,11 +775,12 @@
+ 		bda->b[4], bda->b[3], bda->b[2], bda->b[1], bda->b[0]);
+ }
+ 
+-int qca_uart_setup_rome(struct hci_dev *hdev, uint8_t baudrate,
+-				qca_enque_send_callback callback)
++int qca_uart_setup_soc(struct hci_dev *hdev, uint8_t baudrate,
++			       qca_enque_send_callback callback,
++			       u64 pre_ver)
+ {
+ 	struct rome_config config;
+-	u64 qca_ver = 0;
++	u64 qca_ver = pre_ver;
+ 	int err;
+ 
+ 	BT_DBG("%s: QCA setup on UART", hdev->name);
+@@ -647,35 +792,53 @@
  
  	qca_enq_send_cb = callback;
  
@@ -432,11 +497,16 @@ diff --git a/drivers/bluetooth/btqca.c b/drivers/bluetooth/btqca.c
  
  	qca_get_bda(hdev, qca_bda, &qca_bdaddr);
  
- 	err = qca_patch_ver_req(hdev, &qca_ver);
- 	if (err < 0 || qca_ver == 0) {
+-	err = qca_patch_ver_req(hdev, &qca_ver);
+-	if (err < 0 || qca_ver == 0) {
 -		BT_ERR("%s: Failed to get version 0x%x", hdev->name, err);
-+		BT_ERR("%s: Failed to get version (%d)", hdev->name, err);
- 		return err;
+-		return err;
++	if (qca_ver == 0) {
++		err = qca_patch_ver_req(hdev, &qca_ver);
++		if (err < 0 || qca_ver == 0) {
++			BT_ERR("%s: Failed to get version (%d)", hdev->name, err);
++			return err;
++		}
  	}
  
 -	if (!(qca_ver == ROME_VER_3_2 || qca_ver == HST_VER_2_0 ||
@@ -483,7 +553,7 @@ diff --git a/drivers/bluetooth/btqca.c b/drivers/bluetooth/btqca.c
  
  	err = qca_download_firmware(hdev, &config);
  	if (err < 0) {
-@@ -688,15 +856,21 @@
+@@ -688,15 +851,21 @@
  
  	/* Download NVM configuration */
  	config.type = TLV_TYPE_NVM;
@@ -508,10 +578,41 @@ diff --git a/drivers/bluetooth/btqca.c b/drivers/bluetooth/btqca.c
  
  	err = qca_download_firmware(hdev, &config);
  	if (err < 0) {
+@@ -706,7 +875,7 @@
+ 
+ 	err = qca_patch_ver_req(hdev, &qca_ver);
+ 	if (err < 0 || qca_ver == 0) {
+-		BT_ERR("%s: Failed to get version 0x%x", hdev->name, err);
++		BT_ERR("%s: Failed to get version (%d)", hdev->name, err);
+ 		return err;
+ 	}
+ 
+@@ -722,6 +891,13 @@
+ 
+ 	return 0;
+ }
++EXPORT_SYMBOL_GPL(qca_uart_setup_soc);
++
++int qca_uart_setup_rome(struct hci_dev *hdev, uint8_t baudrate,
++				qca_enque_send_callback callback)
++{
++	return qca_uart_setup_soc(hdev, baudrate, callback, 0);
++}
+ EXPORT_SYMBOL_GPL(qca_uart_setup_rome);
+ 
+ MODULE_AUTHOR("Ben Young Tae Kim <ytkim@qca.qualcomm.com>");
 diff --git a/drivers/bluetooth/hci_qca.c b/drivers/bluetooth/hci_qca.c
 --- a/drivers/bluetooth/hci_qca.c
 +++ b/drivers/bluetooth/hci_qca.c
-@@ -49,7 +49,14 @@
+@@ -29,6 +29,7 @@
+  */
+ 
+ #include <linux/kernel.h>
++#include <linux/delay.h>
+ #include <linux/debugfs.h>
+ 
+ #include <net/bluetooth/bluetooth.h>
+@@ -49,7 +50,14 @@
  
  #define IBS_WAKE_RETRANS_TIMEOUT_MS	100
  #define IBS_TX_IDLE_TIMEOUT_MS		2000
@@ -527,7 +628,7 @@ diff --git a/drivers/bluetooth/hci_qca.c b/drivers/bluetooth/hci_qca.c
  
  /* HCI_IBS transmit side sleep protocol states */
  enum tx_ibs_states {
-@@ -87,6 +94,8 @@
+@@ -87,6 +95,8 @@
  	u32 tx_idle_delay;
  	struct timer_list wake_retrans_timer;
  	u32 wake_retrans;
@@ -536,7 +637,7 @@ diff --git a/drivers/bluetooth/hci_qca.c b/drivers/bluetooth/hci_qca.c
  	struct workqueue_struct *workqueue;
  	struct work_struct ws_awake_rx;
  	struct work_struct ws_awake_device;
-@@ -393,6 +402,33 @@
+@@ -393,6 +403,33 @@
  		hci_uart_tx_wakeup(hu);
  }
  
@@ -570,7 +671,7 @@ diff --git a/drivers/bluetooth/hci_qca.c b/drivers/bluetooth/hci_qca.c
  /* Initialize protocol */
  static int qca_open(struct hci_uart *hu)
  {
-@@ -421,9 +457,9 @@
+@@ -421,9 +458,9 @@
  
  	qca->hu = hu;
  
@@ -582,7 +683,7 @@ diff --git a/drivers/bluetooth/hci_qca.c b/drivers/bluetooth/hci_qca.c
  
  	/* clocks actually on, but we start votes off */
  	qca->tx_vote = false;
-@@ -455,6 +491,8 @@
+@@ -455,6 +492,8 @@
  	setup_timer(&qca->tx_idle_timer, hci_ibs_tx_idle_timeout, (u_long)hu);
  	qca->tx_idle_delay = IBS_TX_IDLE_TIMEOUT_MS;
  
@@ -591,7 +692,7 @@ diff --git a/drivers/bluetooth/hci_qca.c b/drivers/bluetooth/hci_qca.c
  	BT_DBG("HCI_UART_QCA open, tx_idle_delay=%u, wake_retrans=%u",
  	       qca->tx_idle_delay, qca->wake_retrans);
  
-@@ -541,6 +579,7 @@
+@@ -541,6 +580,7 @@
  	skb_queue_purge(&qca->txq);
  	del_timer(&qca->tx_idle_timer);
  	del_timer(&qca->wake_retrans_timer);
@@ -599,7 +700,7 @@ diff --git a/drivers/bluetooth/hci_qca.c b/drivers/bluetooth/hci_qca.c
  	destroy_workqueue(qca->workqueue);
  	qca->hu = NULL;
  
-@@ -664,10 +703,18 @@
+@@ -664,10 +704,18 @@
  		idle_delay = msecs_to_jiffies(qca->tx_idle_delay);
  		mod_timer(&qca->tx_idle_timer, jiffies + idle_delay);
  		qca->tx_ibs_state = HCI_IBS_TX_AWAKE;
@@ -619,7 +720,7 @@ diff --git a/drivers/bluetooth/hci_qca.c b/drivers/bluetooth/hci_qca.c
  
  	default:
  		BT_ERR("Received HCI_IBS_WAKE_ACK in tx state %d",
-@@ -708,11 +755,17 @@
+@@ -708,11 +756,17 @@
  	/* Act according to current state */
  	switch (qca->tx_ibs_state) {
  	case HCI_IBS_TX_AWAKE:
@@ -642,7 +743,7 @@ diff --git a/drivers/bluetooth/hci_qca.c b/drivers/bluetooth/hci_qca.c
  
  	case HCI_IBS_TX_ASLEEP:
  		BT_DBG("Device asleep, waking up and queueing packet");
-@@ -812,8 +865,23 @@
+@@ -812,8 +866,23 @@
  	.lsize = 0, \
  	.maxlen = HCI_MAX_IBS_SIZE
  
@@ -667,7 +768,94 @@ diff --git a/drivers/bluetooth/hci_qca.c b/drivers/bluetooth/hci_qca.c
  	{ H4_RECV_SCO,             .recv = hci_recv_frame    },
  	{ H4_RECV_EVENT,           .recv = hci_recv_frame    },
  	{ QCA_IBS_WAKE_IND_EVENT,  .recv = qca_ibs_wake_ind  },
-@@ -950,6 +1018,7 @@
+@@ -901,21 +970,74 @@
+ 		return -ENOMEM;
+ 	}
+ 
+-	/* Assign commands to change baudrate and packet type. */
++	/* Disabling hardware flow control is mandatory while
++	 * sending change baudrate request to wcn3990 SoC.
++	 */
++	hci_uart_set_flow_control(hu, true);
++
+ 	skb_put_data(skb, cmd, sizeof(cmd));
+ 	hci_skb_pkt_type(skb) = HCI_COMMAND_PKT;
+ 
+ 	skb_queue_tail(&qca->txq, skb);
+ 	hci_uart_tx_wakeup(hu);
++	flush_work(&hu->write_work);
+ 
+-	/* wait 100ms to change new baudrate on controller side
+-	 * controller will come back after they receive this HCI command
+-	 * then host can communicate with new baudrate to controller
+-	 */
+ 	set_current_state(TASK_UNINTERRUPTIBLE);
+ 	schedule_timeout(msecs_to_jiffies(BAUDRATE_SETTLE_TIMEOUT_MS));
+ 	set_current_state(TASK_RUNNING);
+ 
++	hci_uart_set_flow_control(hu, false);
++
++	return 0;
++}
++
++static int qca_send_power_pulse(struct hci_dev *hdev, u8 cmd, unsigned int wait_ms)
++{
++	struct hci_uart *hu = hci_get_drvdata(hdev);
++	struct qca_data *qca = hu->priv;
++	struct sk_buff *skb;
++
++	BT_DBG("%s: sending power pulse 0x%02x to SoC", hdev->name, cmd);
++
++	skb = bt_skb_alloc(sizeof(cmd), GFP_KERNEL);
++	if (!skb)
++		return -ENOMEM;
++
++	hci_uart_set_flow_control(hu, true);
++
++	skb_put_u8(skb, cmd);
++	hci_skb_pkt_type(skb) = HCI_COMMAND_PKT;
++
++	skb_queue_tail(&qca->txq, skb);
++	hci_uart_tx_wakeup(hu);
++	flush_work(&hu->write_work);
++
++	msleep(wait_ms);
++	hci_uart_set_flow_control(hu, false);
++
++	return 0;
++}
++
++static int qca_wcn3990_init(struct hci_uart *hu)
++{
++	struct hci_dev *hdev = hu->hdev;
++	int ret;
++
++	BT_INFO("%s: setting up wcn3990", hdev->name);
++
++	hci_uart_set_baudrate(hu, 2400);
++	ret = qca_send_power_pulse(hdev, QCA_WCN3990_POWEROFF_PULSE, 10);
++	if (ret)
++		return ret;
++
++	hci_uart_set_baudrate(hu, 115200);
++	ret = qca_send_power_pulse(hdev, QCA_WCN3990_POWERON_PULSE, 2);
++	if (ret)
++		return ret;
++
++	msleep(100);
++	hci_uart_set_flow_control(hu, false);
++
+ 	return 0;
+ }
+ 
+@@ -944,12 +1066,14 @@
+ 	struct hci_dev *hdev = hu->hdev;
+ 	struct qca_data *qca = hu->priv;
+ 	unsigned int speed, qca_baudrate = QCA_BAUDRATE_115200;
++	u64 qca_ver = 0;
+ 	int ret;
+ 
+ 	BT_INFO("%s: QCA setup", hdev->name);
  
  	/* Patch downloading has to be done without IBS mode */
  	clear_bit(STATE_IN_BAND_SLEEP_ENABLED, &qca->flags);
@@ -675,9 +863,37 @@ diff --git a/drivers/bluetooth/hci_qca.c b/drivers/bluetooth/hci_qca.c
  
  	/* Setup initial baudrate */
  	speed = 0;
-@@ -984,10 +1053,11 @@
+@@ -961,6 +1085,18 @@
+ 	if (speed)
+ 		hci_uart_set_baudrate(hu, speed);
+ 
++	/* Wake WCN3990 into boot mode and read SoC version at 115200 */
++	ret = qca_wcn3990_init(hu);
++	if (ret)
++		return ret;
++
++	ret = qca_patch_ver_req(hdev, &qca_ver);
++	if (ret < 0 || qca_ver == 0) {
++		BT_ERR("%s: Failed to read SoC version at 115200 (%d)",
++		       hdev->name, ret);
++		return ret ? ret : -EIO;
++	}
++
+ 	/* Setup user speed if needed */
+ 	speed = 0;
+ 	if (hu->oper_speed)
+@@ -979,15 +1115,19 @@
+ 			return ret;
+ 		}
+ 		hci_uart_set_baudrate(hu, speed);
++		kfree_skb(qca->rx_skb);
++		qca->rx_skb = NULL;
+ 	}
+ 
  	/* Setup patch / NVM configurations */
- 	ret = qca_uart_setup_rome(hdev, qca_baudrate, qca_enqueue_and_send);
+-	ret = qca_uart_setup_rome(hdev, qca_baudrate, qca_enqueue_and_send);
++	ret = qca_uart_setup_soc(hdev, qca_baudrate, qca_enqueue_and_send,
++				 qca_ver);
  	if (!ret) {
 -#ifdef SUPPORT_BT_QCA_SIBS
  		set_bit(STATE_IN_BAND_SLEEP_ENABLED, &qca->flags);
@@ -689,7 +905,7 @@ diff --git a/drivers/bluetooth/hci_qca.c b/drivers/bluetooth/hci_qca.c
  	} else if (ret == -ENOENT) {
  		/* No patch/nvm-config found, run with original fw/config */
  		ret = 0;
-@@ -1010,7 +1080,7 @@
+@@ -1010,7 +1150,7 @@
  	.name		= "QCA",
  	.manufacturer	= 29,
  	.init_speed	= 115200,
