@@ -1,18 +1,7 @@
-name: Build Raphael NetHunter Kernel
+name: Test Raphael QCACLD Injection
 
 on:
   workflow_dispatch:
-    inputs:
-      disable_ksu:
-        description: 'Disable built-in KernelSU-Next (recommended if keeping Magisk)'
-        type: boolean
-        required: true
-        default: true
-      disable_wext:
-        description: 'Disable CONFIG_CFG80211_WEXT (enable if internal Wi-Fi breaks)'
-        type: boolean
-        required: true
-        default: false
 
 jobs:
   build:
@@ -28,7 +17,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             bc bison build-essential ccache cpio curl device-tree-compiler \
-            flex git libelf-dev libssl-dev python3 zip
+            flex git libelf-dev libssl-dev python3 zip patch
 
       - name: Clone kernel source, Proton Clang, and AnyKernel3
         run: |
@@ -37,14 +26,29 @@ jobs:
           git clone --depth=1 https://github.com/kdrag0n/proton-clang.git toolchain/proton-clang
           git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git AnyKernel3
 
-      - name: Configure AnyKernel3 for raphael (A-only, Image-only)
+      - name: Download and test-apply qcacld-3.0 injection patch
         run: |
-          cat > AnyKernel3/anykernel.sh << 'EOF'
-          ### AnyKernel3 Ramdisk Mod Script
-          ## osm0sis @ xda-developers
+          curl -fL -o inject.patch "https://gitlab.com/kalilinux/nethunter/build-scripts/kali-nethunter-kernel/-/raw/main/patches/4.14/add-qcacld-3.0-injection-4.14.patch"
+          cd kernel
+          if git apply --check ../inject.patch 2>apply_check.err; then
+            echo "CLEAN APPLY!"
+            git apply ../inject.patch
+          else
+            echo "=== APPLY CHECK ERRORS ==="
+            cat apply_check.err
+            echo "=== TRYING patch -p1 --no-backup-if-mismatch ==="
+            patch -p1 --forward --batch < ../inject.patch || true
+            echo "=== REJECTS ==="
+            find . -name '*.rej' -exec sh -c 'echo ">>> $1 <<<"; cat "$1"' _ {} \;
+            exit 1
+          fi
 
+      - name: Configure AnyKernel3 and disable KSU
+        run: |
+          cat > AnyKernel3/anykernel.sh << 'AK'
+          ### AnyKernel3 Ramdisk Mod Script
           properties() { '
-          kernel.string=Raphael NetHunter 4.14.357-openela
+          kernel.string=Raphael NetHunter QCACLD-INJ 4.14.357-openela
           do.devicecheck=1
           do.modules=0
           do.systemless=1
@@ -59,32 +63,19 @@ jobs:
           supported.patchlevels=
           supported.vendorpatchlevels=
           '; }
-
           boot_attributes() {
           set_perm_recursive 0 0 755 644 $RAMDISK/*;
           set_perm_recursive 0 0 750 750 $RAMDISK/init* $RAMDISK/sbin;
           }
-
           BLOCK=/dev/block/bootdevice/by-name/boot;
           IS_SLOT_DEVICE=0;
           RAMDISK_COMPRESSION=auto;
           PATCH_VBMETA_FLAG=auto;
-
           . tools/ak3-core.sh;
-
           split_boot;
           flash_boot;
-          EOF
-
-      - name: Adjust NetHunter config options
-        run: |
-          CFG=kernel/nethunter/nethunter.config
-          if [ "${{ inputs.disable_ksu }}" = "true" ]; then
-            printf '\n# CONFIG_KSU is not set\n# CONFIG_KSU_SUSFS is not set\n' >> "$CFG"
-          fi
-          if [ "${{ inputs.disable_wext }}" = "true" ]; then
-            sed -i 's/^CONFIG_CFG80211_WEXT=y/# CONFIG_CFG80211_WEXT is not set/' "$CFG"
-          fi
+          AK
+          printf '\n# CONFIG_KSU is not set\n# CONFIG_KSU_SUSFS is not set\n' >> kernel/nethunter/nethunter.config
 
       - name: Build NetHunter kernel
         run: |
@@ -96,6 +87,6 @@ jobs:
       - name: Upload AnyKernel3 flashable zip
         uses: actions/upload-artifact@v4
         with:
-          name: raphael-nethunter-kernel
+          name: raphael-nethunter-qcacld-inj
           path: kernel/raphael-nethunter-*.zip
           if-no-files-found: error
