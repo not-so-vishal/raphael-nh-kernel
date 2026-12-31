@@ -154,6 +154,7 @@ fi
 CH=/data/local/nhsystem/kali-arm64
 LIB=usr/local/lib/nh-internal-bt
 if [ -d $CH/usr/bin ]; then
+  [ -e $CH/storage/emulated/0 ] || { mkdir -p $CH/storage/emulated && ln -s /sdcard $CH/storage/emulated/0 && echo "chroot: linked /storage/emulated/0 -> /sdcard" >> $LOG; }
   mkdir -p $CH/usr/local/sbin $CH/usr/local/bin $CH/$LIB
   if [ -f $MODDIR/nhbt-airmon-ng.sh ]; then
     cp $MODDIR/nhbt-airmon-ng.sh $CH/usr/local/sbin/airmon-ng && chmod 755 $CH/usr/local/sbin/airmon-ng
