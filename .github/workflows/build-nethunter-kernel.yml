@@ -18,12 +18,20 @@ on:
         type: boolean
         required: true
         default: true
+      enable_internal_bt_extras:
+        description: 'Apply internal WCN3990 Bluetooth, CAN, HID, and FS patches/configs'
+        type: boolean
+        required: true
+        default: true
 
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
+      - name: Checkout workflow repository
+        uses: actions/checkout@v4
+
       - name: Free disk space
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/share/boost
@@ -75,6 +83,16 @@ jobs:
             [ -e "drivers/staging/qcacld-3.0/inc/$b" ] || ln -s "../core/wma/inc/$b" "drivers/staging/qcacld-3.0/inc/$b"
           done
 
+      - name: Apply internal BT and Clang varargs patches
+        if: ${{ inputs.enable_internal_bt_extras }}
+        run: |
+          cd kernel
+          for p in ../patches/*.patch; do
+            echo "Applying $p"
+            git apply --check "$p"
+            git apply "$p"
+          done
+
       - name: Configure AnyKernel3 for raphael (A-only, Image-only)
         run: |
           cat > AnyKernel3/anykernel.sh << 'EOF'
@@ -117,6 +135,9 @@ jobs:
       - name: Adjust NetHunter config options
         run: |
           CFG=kernel/nethunter/nethunter.config
+          if [ "${{ inputs.enable_internal_bt_extras }}" = "true" ]; then
+            cat configs/raphael-nh-extras.config >> "$CFG"
+          fi
           if [ "${{ inputs.disable_ksu }}" = "true" ]; then
             printf '\n# CONFIG_KSU is not set\n# CONFIG_KSU_SUSFS is not set\n' >> "$CFG"
           fi
