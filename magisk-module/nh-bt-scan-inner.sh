@@ -16,16 +16,28 @@ scan() { # $1 = kind for btmgmt (-l or -b), $2 = seconds, $3 = output file; 0 wh
   while [ $n -lt 8 ]; do
     # stop what an interrupted scan of this kind left behind; the type of the stop request has to match
     timeout 3 btmgmt stop-find $1 >/dev/null 2>&1
-    ( timeout $((SECS + 15)) stdbuf -oL btmgmt find $1 > $3 2>&1 ) &
+    : > "$3"
+    ( timeout $((SECS + 15)) stdbuf -oL btmgmt find $1 > "$3" 2>&1 ) &
     p=$!
-    sleep 0.7
-    if grep -q "discovering on" $3; then
+    w=0
+    started=0
+    while [ $w -lt 16 ]; do
+      if grep -q "discovering on" "$3" 2>/dev/null; then
+        started=1
+        break
+      fi
+      kill -0 $p 2>/dev/null || break
+      sleep 0.25
+      w=$((w + 1))
+    done
+    if [ "$started" = 1 ]; then
       sleep $((SECS - 1))
       timeout 3 btmgmt stop-find $1 >/dev/null 2>&1
       wait $p 2>/dev/null
       return 0
     fi
-    # not started: the controller is mostly still stopping a scan that was killed elsewhere
+    # not started: kill lingering attempt and retry once controller settles
+    kill $p 2>/dev/null
     wait $p 2>/dev/null
     n=$((n+1))
     [ $n -eq 4 ] && bluetoothctl --timeout 2 scan off >/dev/null 2>&1
@@ -34,8 +46,9 @@ scan() { # $1 = kind for btmgmt (-l or -b), $2 = seconds, $3 = output file; 0 wh
   return 1
 }
 
-scan -l $SECS $BLE || { echo "X The BLE scan did not start: $(tail -1 $BLE)"; exit 1; }
-scan -b $SECS $CLS || echo "(the classic inquiry did not run: $(tail -1 $CLS))"
+scan -l $SECS $BLE || { echo "X The BLE scan did not start: $(grep -v '^$' $BLE | tail -1)"; exit 1; }
+sleep 0.3
+scan -b $SECS $CLS || echo "(the classic inquiry did not run: $(grep -v '^$' $CLS | tail -1))"
 
 # one line per device: kind address rssi address-type name
 # A line looks like "hci0 dev_found: <address> type LE Public rssi -76 flags 0x0000" for BLE and
