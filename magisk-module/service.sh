@@ -73,18 +73,65 @@ DB=/data/data/com.offsec.nethunter/databases/CustomCommandsFragment
 SQLITE=/data/data/com.offsec.nethunter/scripts/bin/sqlite3
 [ -x "$SQLITE" ] || SQLITE=$(command -v sqlite3 2>/dev/null)
 if [ -s "$DB" ] && [ -n "$SQLITE" ]; then
-  ADD() {
-    "$SQLITE" "$DB" "SELECT 1 FROM CustomCommandsFragment WHERE CommandLabel='$1';" 2>/dev/null | grep -q 1 && return
-    "$SQLITE" "$DB" "INSERT INTO CustomCommandsFragment (id, CommandLabel, Command, RuntimeEnv, ExecutionMode, RunOnBoot) VALUES ((SELECT COALESCE(MAX(id),0)+1 FROM CustomCommandsFragment), '$1', '$2', '$3', 'interactive', 0);"
-    echo "button added: $1" >> $LOG
+  DB_OWNER=$(stat -c '%u:%g' "$DB" 2>/dev/null)
+  UPSERT() {
+    OLD="$1"; LBL="$2"; CMD="$3"; ENV="$4"
+    OLD_SQL=$(printf '%s' "$OLD" | sed "s/'/''/g")
+    LBL_SQL=$(printf '%s' "$LBL" | sed "s/'/''/g")
+    CMD_SQL=$(printf '%s' "$CMD" | sed "s/'/''/g")
+    if [ -n "$OLD" ] && "$SQLITE" "$DB" "SELECT 1 FROM CustomCommandsFragment WHERE CommandLabel='$OLD_SQL';" 2>/dev/null | grep -q 1; then
+      if [ "$OLD" = "$LBL" ] && "$SQLITE" "$DB" "SELECT 1 FROM CustomCommandsFragment WHERE CommandLabel='$LBL_SQL' AND Command='$CMD_SQL' AND RuntimeEnv='$ENV';" 2>/dev/null | grep -q 1; then
+        return
+      fi
+      "$SQLITE" "$DB" "UPDATE CustomCommandsFragment SET CommandLabel='$LBL_SQL', Command='$CMD_SQL', RuntimeEnv='$ENV', ExecutionMode='interactive', RunOnBoot=0 WHERE CommandLabel='$OLD_SQL';"
+      echo "button updated: $LBL" >> $LOG
+      return
+    fi
+    if "$SQLITE" "$DB" "SELECT 1 FROM CustomCommandsFragment WHERE CommandLabel='$LBL_SQL';" 2>/dev/null | grep -q 1; then
+      if ! "$SQLITE" "$DB" "SELECT 1 FROM CustomCommandsFragment WHERE CommandLabel='$LBL_SQL' AND Command='$CMD_SQL' AND RuntimeEnv='$ENV';" 2>/dev/null | grep -q 1; then
+        "$SQLITE" "$DB" "UPDATE CustomCommandsFragment SET Command='$CMD_SQL', RuntimeEnv='$ENV', ExecutionMode='interactive', RunOnBoot=0 WHERE CommandLabel='$LBL_SQL';"
+        echo "button updated: $LBL" >> $LOG
+      fi
+      return
+    fi
+    "$SQLITE" "$DB" "INSERT INTO CustomCommandsFragment (id, CommandLabel, Command, RuntimeEnv, ExecutionMode, RunOnBoot) VALUES ((SELECT COALESCE(MAX(id),0)+1 FROM CustomCommandsFragment), '$LBL_SQL', '$CMD_SQL', '$ENV', 'interactive', 0);"
+    echo "button added: $LBL" >> $LOG
   }
-  ADD "BT: Start Internal"   "sh /data/local/tmp/nh-bt-start.sh" android
-  ADD "BT: Scan Devices"     "sh /data/local/tmp/nh-bt-scan.sh" android
-  ADD "BT: DoS Flood (input MAC)" "echo Enter MAC and press Enter:; read M; sh /sdcard/Download/bt-dos.sh \$M" kali
-  ADD "BT: Status"           "sh /sdcard/Download/nh-bt-state.sh" kali
-  ADD "BT: Stop (restore Android BT)" "sh /data/local/tmp/nh-bt-stop.sh" android
-  ADD "BT: Auto-start (on/off)" "sh /data/local/tmp/nh-bt-auto.sh && sleep 4 && exit" android
-  ADD "WiFi auto (on/off)" "sh /data/local/tmp/nh-wifi-auto.sh && sleep 4 && exit" android
+  # Replace rough stock Wi-Fi commands with auto-restoring raphael wrappers
+  UPSERT "Start wlan0 in monitor mode" "WiFi: Start Monitor (wlan0)" \
+    'echo -ne "\033]0;WiFi Monitor ON\007" && clear && airmon-ng start wlan0 && iw dev wlan0 info; echo; read -p "Press Enter to close..." _' kali
+  UPSERT "Stop wlan0 monitor mode" "WiFi: Stop Monitor (Restore WiFi)" \
+    'echo -ne "\033]0;WiFi Monitor OFF\007" && clear && airmon-ng stop wlan0; sleep 2 && exit' kali
+  UPSERT "Launch Wifite" "WiFi: Launch Wifite" \
+    'echo -ne "\033]0;Wifite\007" && clear && wifite -i wlan0; echo; read -p "Press Enter to close..." _' kali
+
+  # Additional Wi-Fi commands
+  UPSERT "" "WiFi: Status & Channel" \
+    'echo -ne "\033]0;WiFi Status\007" && clear && iw dev wlan0 info 2>&1; echo "con_mode=$(cat /sys/module/wlan/parameters/con_mode 2>/dev/null)"; echo "auto-toggle=$([ "$(cat /etc/nh_internal_bt/wifi-auto 2>/dev/null)" = 0 ] && echo off || echo on)"; echo; read -p "Press Enter to close..." _' kali
+  UPSERT "" "WiFi: Set Channel (wlan0)" \
+    'echo -ne "\033]0;WiFi Set Channel\007" && clear && printf "Enter channel (1-14 / 36-165): "; read C && [ -n "$C" ] && iw dev wlan0 set channel "$C" && iw dev wlan0 info; echo; read -p "Press Enter to close..." _' kali
+  UPSERT "" "WiFi: Quick Airodump Scan (wlan0)" \
+    'echo -ne "\033]0;Airodump wlan0\007" && clear && trap '\''airmon-ng stop wlan0 >/dev/null 2>&1'\'' EXIT INT TERM && airmon-ng start wlan0 && airodump-ng wlan0' kali
+  UPSERT "" "WiFi: Injection Test (wlan0)" \
+    'echo -ne "\033]0;WiFi Injection Test\007" && clear && trap '\''airmon-ng stop wlan0 >/dev/null 2>&1'\'' EXIT INT TERM && airmon-ng start wlan0 && printf "Channel (default 1): "; read C && iw dev wlan0 set channel "${C:-1}" && aireplay-ng --test wlan0; echo; read -p "Press Enter to restore Wi-Fi..." _' kali
+  UPSERT "WiFi auto (on/off)" "WiFi: Auto-toggle (on/off)" \
+    'sh /data/local/tmp/nh-wifi-auto.sh && sleep 3 && exit' android
+
+  # Bluetooth (WCN3990) commands
+  UPSERT "BT: Start Internal" "BT: On (Start Internal hci0)" \
+    'echo -ne "\033]0;BT On\007" && clear && bt-on; echo; read -p "Press Enter to close..." _' kali
+  UPSERT "BT: Stop (restore Android BT)" "BT: Off (Restore Android BT)" \
+    'echo -ne "\033]0;BT Off\007" && clear && bt-off; sleep 2 && exit' kali
+  UPSERT "" "BT: Scan Devices" \
+    'echo -ne "\033]0;BT Scan\007" && clear && bt-scan 8; echo; read -p "Press Enter to close..." _' kali
+  UPSERT "" "BT: Status" \
+    'echo -ne "\033]0;BT Status\007" && clear && bt-status; echo; read -p "Press Enter to close..." _' kali
+  UPSERT "" "BT: DoS Flood (input MAC)" \
+    'echo -ne "\033]0;BT DoS\007" && clear && printf "Enter target MAC: "; read M && [ -n "$M" ] && sh /usr/local/lib/nh-internal-bt/bt-dos.sh "$M"; echo; read -p "Press Enter to close..." _' kali
+  UPSERT "" "BT: Auto-start (on/off)" \
+    'echo -ne "\033]0;BT Auto-start\007" && clear && bt-auto && sleep 3 && exit' kali
+
+  [ -n "$DB_OWNER" ] && chown "$DB_OWNER" "$DB" "${DB}-journal" 2>/dev/null || true
 fi
 
 # ============ 4. Kali chroot wrappers (airmon-ng, wifite, BT lazy wrappers, bt-*, KeX) ============
