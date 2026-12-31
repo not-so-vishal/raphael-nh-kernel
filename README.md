@@ -72,6 +72,18 @@ su -c "/data/data/com.offsec.nethunter/scripts/usbarsenal reset"
 
 ---
 
+## Screenshots
+
+| Kernel (`About Phone`) | NetHunter Home & Safe HID (`g2`) |
+| :---: | :---: |
+| ![RockzzZ v1 About Phone](docs/screenshots/01-about-kernel.png) | ![NetHunter Home and HID](docs/screenshots/02-nethunter-home-hid.png) |
+
+| Internal Wi-Fi Monitor & Injection | Internal WCN3990 BT (`bt-scan` + `bt-off`) |
+| :---: | :---: |
+| ![Internal Wi-Fi Injection](docs/screenshots/03-wifi-monitor-injection.png) | ![Internal Bluetooth Scan and Restore](docs/screenshots/04-bluetooth-scan-restore.png) |
+
+---
+
 ## References & Credits
 
 - **[haroldfinthewriter/raphael-nethunter-kernel](https://github.com/haroldfinthewriter/raphael-nethunter-kernel)** — `4.14.357-openela` Redmi K20 Pro NetHunter kernel base (`clone3`, `mac80211` injection, external Wi-Fi drivers, build system).
