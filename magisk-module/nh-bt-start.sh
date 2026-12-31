@@ -87,8 +87,13 @@ if nsenter -t 1 -m -- true 2>/dev/null; then
 else
   mountpoint -q /vendor/firmware || mount --bind $FW /vendor/firmware
 fi
+BB=/data/data/com.offsec.nethunter/scripts/bin/busybox_nh
+[ -x "$BB" ] || BB=$(command -v busybox_nh 2>/dev/null)
 for m in dev proc sys; do
-  mountpoint -q $CH/$m 2>/dev/null || mount --bind /$m $CH/$m 2>/dev/null
+  if ! grep -q " $CH/$m " /proc/mounts 2>/dev/null; then
+    mount --bind /$m $CH/$m 2>/dev/null
+  fi
+  [ -x "$BB" ] && "$BB" mount --make-rprivate $CH/$m 2>/dev/null || true
 done
 [ -c $CH/dev/ttyHS0 ] || { say "X $CH/dev is not mounted: /dev/ttyHS0 is not visible in the chroot."; android_bt_on; exit 1; }
 

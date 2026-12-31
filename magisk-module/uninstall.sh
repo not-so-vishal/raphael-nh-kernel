@@ -2,7 +2,7 @@
 CH=/data/local/nhsystem/kali-arm64
 UA=/data/data/com.offsec.nethunter/scripts/usbarsenal
 
-for f in /sdcard/nh_files/modules/keyseed.py /sdcard/nh_files/modules/filetohid.py $CH/usr/bin/hid-all.py; do
+for f in /sdcard/nh_files/modules/keyseed.py /sdcard/nh_files/modules/filetohid.py $CH/usr/bin/hid-all.py /data/data/com.offsec.nethunter/scripts/bootkali_init; do
   [ -f "$f.orig" ] && mv -f "$f.orig" "$f"
 done
 [ -f /data/local/tmp/usbarsenal.orig ] && mv -f /data/local/tmp/usbarsenal.orig "$UA"

@@ -5,7 +5,12 @@ LIB=usr/local/lib/nh-internal-bt
 AUTO=on
 [ "$(cat $CH/etc/nh_internal_bt/bt-auto 2>/dev/null)" = 0 ] && AUTO=off
 if [ -e /sys/class/bluetooth/hci0 ] && [ -f $CH/$LIB/nh-bt-state.sh ]; then
-  mountpoint -q $CH/proc 2>/dev/null || mount --bind /proc $CH/proc 2>/dev/null
+  BB=/data/data/com.offsec.nethunter/scripts/bin/busybox_nh
+  [ -x "$BB" ] || BB=$(command -v busybox_nh 2>/dev/null)
+  if ! grep -q " $CH/proc " /proc/mounts 2>/dev/null; then
+    mount --bind /proc $CH/proc 2>/dev/null
+    [ -x "$BB" ] && "$BB" mount --make-rprivate $CH/proc 2>/dev/null || true
+  fi
   chroot $CH /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root sh /$LIB/nh-bt-state.sh
 elif [ -e /sys/class/bluetooth/hci0 ]; then
   echo "hci0: present (Kali chroot helper missing)"

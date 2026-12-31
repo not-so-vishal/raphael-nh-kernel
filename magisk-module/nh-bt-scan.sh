@@ -44,8 +44,13 @@ if [ ! -f $CH/$LIB/nh-bt-scan-inner.sh ] && [ -f $SRC/nh-bt-scan-inner.sh ]; the
   mkdir -p $CH/$LIB
   cp $SRC/nh-bt-scan-inner.sh $CH/$LIB/ && chmod 755 $CH/$LIB/nh-bt-scan-inner.sh
 fi
+BB=/data/data/com.offsec.nethunter/scripts/bin/busybox_nh
+[ -x "$BB" ] || BB=$(command -v busybox_nh 2>/dev/null)
 for m in proc sys; do
-  mountpoint -q $CH/$m 2>/dev/null || mount --bind /$m $CH/$m 2>/dev/null
+  if ! grep -q " $CH/$m " /proc/mounts 2>/dev/null; then
+    mount --bind /$m $CH/$m 2>/dev/null
+  fi
+  [ -x "$BB" ] && "$BB" mount --make-rprivate $CH/$m 2>/dev/null || true
 done
 chroot $CH /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root sh /$LIB/nh-bt-scan-inner.sh "$SECS"
 rc=$?

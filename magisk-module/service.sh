@@ -68,6 +68,22 @@ if [ -f "$FTH" ] && [ ! -x /system/xbin/hid-keyboard ] && grep -q "/system/xbin/
   echo "hid: updated filetohid.py hid-keyboard path" >> $LOG
 fi
 
+# ============ 2c. Safe bootkali_init (/dev & /dev/binderfs private propagation) ============
+BKI=/data/data/com.offsec.nethunter/scripts/bootkali_init
+if [ -f "$BKI" ] && ! grep -q "make-rprivate" "$BKI"; then
+  [ -f "$BKI.orig" ] || cp "$BKI" "$BKI.orig"
+  sed -i \
+    -e 's#\$BUSYBOX mount -o bind /dev "\$MNT/dev" && bklog "\[\+\] mounted /dev"#{ $BUSYBOX mountpoint -q "$MNT/dev" || { $BUSYBOX mount -o bind /dev "$MNT/dev" \&\& bklog "[+] mounted /dev"; }; $BUSYBOX mount --make-rprivate "$MNT/dev" 2>/dev/null; }#' \
+    -e 's#\$BUSYBOX mount -t devpts devpts "\$MNT/dev/pts" && bklog "\[\+\] mounted /dev/pts"#$BUSYBOX mountpoint -q "$MNT/dev/pts" || { $BUSYBOX mount -t devpts devpts "$MNT/dev/pts" \&\& bklog "[+] mounted /dev/pts"; }#' \
+    -e 's#\$BUSYBOX mount -o rw,nosuid,nodev,mode=1777 -t tmpfs tmpfs "\$MNT/dev/shm" && bklog "\[\+\] mounted /dev/shm"#$BUSYBOX mountpoint -q "$MNT/dev/shm" || { $BUSYBOX mount -o rw,nosuid,nodev,mode=1777 -t tmpfs tmpfs "$MNT/dev/shm" \&\& bklog "[+] mounted /dev/shm"; }#' \
+    -e 's#\$BUSYBOX mount -t proc proc "\$MNT/proc" && bklog "\[\+\] mounted /proc"#$BUSYBOX mountpoint -q "$MNT/proc" || { $BUSYBOX mount -t proc proc "$MNT/proc" \&\& bklog "[+] mounted /proc"; }#' \
+    -e 's#\$BUSYBOX mount -t sysfs sys "\$MNT/sys" && bklog "\[\+\] mounted /sys"#$BUSYBOX mountpoint -q "$MNT/sys" || { $BUSYBOX mount -t sysfs sys "$MNT/sys" \&\& bklog "[+] mounted /sys"; }#' \
+    -e 's#\$BUSYBOX mount -o bind /system "\$MNT/system" && bklog "\[\+\] mounted /system"#$BUSYBOX mountpoint -q "$MNT/system" || { $BUSYBOX mount -o bind /system "$MNT/system" \&\& bklog "[+] mounted /system"; }#' \
+    -e 's#\$BUSYBOX mount -r -o bind /dev/binderfs "\$MNT/dev/binderfs" && bklog "\[\+\] mounted /dev/binderfs"#{ $BUSYBOX mount --make-rprivate "$MNT/dev" 2>/dev/null; $BUSYBOX mountpoint -q "$MNT/dev/binderfs" || { $BUSYBOX mount -r -o bind /dev/binderfs "$MNT/dev/binderfs" \&\& bklog "[+] mounted /dev/binderfs"; }; $BUSYBOX mount --make-rprivate "$MNT/dev/binderfs" 2>/dev/null; }#' \
+    "$BKI"
+  echo "bootkali_init: added --make-rprivate guards for /dev and /dev/binderfs" >> $LOG
+fi
+
 # ============ 3. NetHunter Custom Commands (only if DB already initialized) ============
 DB=/data/data/com.offsec.nethunter/databases/CustomCommandsFragment
 SQLITE=/data/data/com.offsec.nethunter/scripts/bin/sqlite3
