@@ -10,7 +10,7 @@ Kali NetHunter `4.14.357-openela` kernel for **Xiaomi Redmi K20 Pro / Mi 9T Pro 
   - `con_mode=4` monitor mode with live channel reporting (`iw dev wlan0 info`) and `100%` management-frame injection (`aireplay-ng`, `airodump-ng`, `wifite`, `mdk4`, `hcxdumptool`) plus AP/hotspot support.
   - Includes `airmon-ng` and `wifite` wrappers that automatically disable Android Wi-Fi on start and re-enable it on stop.
 - **Internal Bluetooth (`WCN3990` `/dev/ttyHS0` -> `hci0`):**
-  - Full Kali BlueZ `hci0` handoff (`powered`, BR/EDR + LE, scanning, L2CAP/BLE/HID/injection tools) and clean restore back to Android Bluetooth (`nh-bt-start.sh` / `nh-bt-stop.sh`).
+  - Full Kali BlueZ `hci0` handoff (`powered`, BR/EDR + LE, scanning, L2CAP/BLE/HID/injection tools), lazy auto-start wrappers in `/usr/local/sbin/` (`bluetoothctl`, `btmgmt`, `hciconfig`, `hcitool`, `l2ping`, `spooftooph`, ...), `bt-on`/`bt-off`/`bt-scan`/`bt-status`/`bt-auto` commands in Kali & Android shell, and clean restore back to Android Bluetooth.
 - **Safe USB Arsenal HID (`/dev/hidg0`, `/dev/hidg1`):**
   - Exposes HID keyboard & mouse via secondary gadget `g2` (`a600000.dwc3`) without triggering UDC unbind panics on `g1`, with Python 3 fixes and `/system/bin/hid-keyboard`.
 - **CARsenal, SDR, Containers & External Adapters:**
@@ -36,10 +36,12 @@ Get the files from [**Latest Releases**](https://github.com/not-so-vishal/raphae
 ## Quick Usage
 
 ```bash
-# Internal Bluetooth (Kali hci0 <-> Android BT)
-su -c "sh /data/local/tmp/nh-bt-start.sh"
-su -c "sh /data/local/tmp/nh-bt-scan.sh 5"
-su -c "sh /data/local/tmp/nh-bt-stop.sh"
+# Internal Bluetooth (Kali hci0 <-> Android BT; lazy auto-start wrappers also activate hci0 on first tool use)
+bt-on          # or: su -c bt-on / su -c "sh /data/local/tmp/nh-bt-start.sh"
+bt-scan 5      # auto-starts hci0 if off; scans BLE + Classic
+bt-status      # read-only status (never auto-starts)
+bt-auto off    # optional: disable lazy auto-start (e.g. for USB BT adapters)
+bt-off         # restores Android Bluetooth (State: ON)
 
 # Internal Wi-Fi Monitor & Packet Injection (inside Kali chroot; auto-toggles Android Wi-Fi)
 airmon-ng start wlan0

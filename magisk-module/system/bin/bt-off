@@ -1,0 +1,7 @@
+#!/system/bin/sh
+[ "$(id -u)" -eq 0 ] || { echo "Run as root: su -c bt-off" >&2; exit 1; }
+for s in /data/adb/modules/nh_raphael_extras/nh-bt-stop.sh /data/local/tmp/nh-bt-stop.sh; do
+  [ -f "$s" ] && exec sh "$s" "$@"
+done
+echo "X nh-bt-stop.sh not found" >&2
+exit 1

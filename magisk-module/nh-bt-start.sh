@@ -29,7 +29,7 @@ wait_free() {
 deploy() {
   [ -d $MOD ] && SRC=$MOD || SRC=/data/local/tmp
   mkdir -p $CH/$LIB
-  for f in nh-bt-attach.py nhbt-up.sh nh-bt-state.sh nh-bt-scan-inner.sh nh-bt-ka.sh bt-dos.sh; do
+  for f in nh-bt-attach.py nhbt-up.sh nh-bt-state.sh nh-bt-scan-inner.sh nh-bt-ka.sh nhbt-wrap.sh nh-bt-cmd.sh bt-dos.sh; do
     if [ -f $SRC/$f ]; then cp $SRC/$f $CH/$LIB/$f && chmod 755 $CH/$LIB/$f; fi
   done
 }
@@ -148,5 +148,6 @@ if ! echo "$R" | grep -q passed; then
 fi
 say "BlueZ: $(K sh -c 'service bluetooth status' 2>/dev/null | head -1 | sed 's/^\[ *[^]]*\] *//')"
 say "OK: Kali Bluetooth is running."
-echo "-> 'nh-bt-scan.sh' scans nearby BLE + classic devices"
+echo "-> 'bt-scan' (or 'nh-bt-scan.sh') scans nearby BLE + classic devices"
+echo "-> 'bt-status' checks state; 'bt-off' restores Android Bluetooth"
 echo "-> chroot tools (bluetoothctl, hcitool, btmgmt, ...) use hci0"

@@ -1,0 +1,7 @@
+#!/system/bin/sh
+[ "$(id -u)" -eq 0 ] || { echo "Run as root: su -c bt-auto" >&2; exit 1; }
+for s in /data/adb/modules/nh_raphael_extras/nh-bt-auto.sh /data/local/tmp/nh-bt-auto.sh; do
+  [ -f "$s" ] && exec sh "$s" "$@"
+done
+echo "X nh-bt-auto.sh not found" >&2
+exit 1

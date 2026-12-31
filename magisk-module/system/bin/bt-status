@@ -1,0 +1,17 @@
+#!/system/bin/sh
+[ "$(id -u)" -eq 0 ] || { echo "Run as root: su -c bt-status" >&2; exit 1; }
+CH=/data/local/nhsystem/kali-arm64
+LIB=usr/local/lib/nh-internal-bt
+AUTO=on
+[ "$(cat $CH/etc/nh_internal_bt/bt-auto 2>/dev/null)" = 0 ] && AUTO=off
+if [ -e /sys/class/bluetooth/hci0 ] && [ -f $CH/$LIB/nh-bt-state.sh ]; then
+  mountpoint -q $CH/proc 2>/dev/null || mount --bind /proc $CH/proc 2>/dev/null
+  chroot $CH /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root sh /$LIB/nh-bt-state.sh
+elif [ -e /sys/class/bluetooth/hci0 ]; then
+  echo "hci0: present (Kali chroot helper missing)"
+else
+  echo "hci0: not running (Kali Bluetooth is off)"
+fi
+echo "auto-start: $AUTO"
+ASTATE=$(dumpsys bluetooth_manager 2>/dev/null | grep -m1 -i "state:" | tr -s " ")
+[ -n "$ASTATE" ] && echo "Android BT:${ASTATE}"

@@ -27,6 +27,7 @@ cp $MODDIR/nh-bt-state.sh /sdcard/Download/ 2>/dev/null
 cp $MODDIR/nh-bt-start.sh /data/local/tmp/ 2>/dev/null
 cp $MODDIR/nh-bt-stop.sh /data/local/tmp/ 2>/dev/null
 cp $MODDIR/nh-bt-scan.sh /data/local/tmp/ 2>/dev/null
+cp $MODDIR/nh-bt-auto.sh /data/local/tmp/ 2>/dev/null
 cp $MODDIR/nh-wifi-auto.sh /data/local/tmp/ 2>/dev/null
 chmod 755 /data/local/tmp/nh-bt-*.sh /data/local/tmp/nh-wifi-auto.sh 2>/dev/null
 echo "helpers deployed" >> $LOG
@@ -82,13 +83,15 @@ if [ -s "$DB" ] && [ -n "$SQLITE" ]; then
   ADD "BT: DoS Flood (input MAC)" "echo Enter MAC and press Enter:; read M; sh /sdcard/Download/bt-dos.sh \$M" kali
   ADD "BT: Status"           "sh /sdcard/Download/nh-bt-state.sh" kali
   ADD "BT: Stop (restore Android BT)" "sh /data/local/tmp/nh-bt-stop.sh" android
+  ADD "BT: Auto-start (on/off)" "sh /data/local/tmp/nh-bt-auto.sh && sleep 4 && exit" android
   ADD "WiFi auto (on/off)" "sh /data/local/tmp/nh-wifi-auto.sh && sleep 4 && exit" android
 fi
 
-# ============ 4. Kali chroot wrappers (airmon-ng, wifite, KeX) ============
+# ============ 4. Kali chroot wrappers (airmon-ng, wifite, BT lazy wrappers, bt-*, KeX) ============
 CH=/data/local/nhsystem/kali-arm64
+LIB=usr/local/lib/nh-internal-bt
 if [ -d $CH/usr/bin ]; then
-  mkdir -p $CH/usr/local/sbin
+  mkdir -p $CH/usr/local/sbin $CH/usr/local/bin $CH/$LIB
   if [ -f $MODDIR/nhbt-airmon-ng.sh ]; then
     cp $MODDIR/nhbt-airmon-ng.sh $CH/usr/local/sbin/airmon-ng && chmod 755 $CH/usr/local/sbin/airmon-ng
     echo "airmon-ng wrapper installed" >> $LOG
@@ -96,6 +99,25 @@ if [ -d $CH/usr/bin ]; then
   if [ -f $MODDIR/nhbt-wifite.sh ]; then
     cp $MODDIR/nhbt-wifite.sh $CH/usr/local/sbin/wifite && chmod 755 $CH/usr/local/sbin/wifite
     echo "wifite wrapper installed" >> $LOG
+  fi
+  for f in nh-bt-attach.py nhbt-up.sh nh-bt-state.sh nh-bt-scan-inner.sh nh-bt-ka.sh nhbt-wrap.sh nh-bt-cmd.sh bt-dos.sh; do
+    if [ -f $MODDIR/$f ]; then cp $MODDIR/$f $CH/$LIB/$f && chmod 755 $CH/$LIB/$f; fi
+  done
+  if [ -x $CH/$LIB/nhbt-wrap.sh ]; then
+    BT_WRAPPED=0
+    for t in bluetoothctl btmgmt hciconfig hcitool l2ping l2test sdptool rfcomm spooftooph bluelog bt-adapter bt-device; do
+      if [ -x $CH/usr/bin/$t ] || [ -x $CH/usr/sbin/$t ]; then
+        ln -sf /$LIB/nhbt-wrap.sh $CH/usr/local/sbin/$t
+        BT_WRAPPED=$((BT_WRAPPED + 1))
+      fi
+    done
+    echo "bt lazy wrappers installed: $BT_WRAPPED" >> $LOG
+  fi
+  if [ -x $CH/$LIB/nh-bt-cmd.sh ]; then
+    for c in bt-on bt-off bt-scan bt-status bt-auto; do
+      ln -sf /$LIB/nh-bt-cmd.sh $CH/usr/local/bin/$c
+    done
+    echo "bt convenience commands installed" >> $LOG
   fi
   if [ -f $MODDIR/nhbt-kex-setup.sh ] && [ ! -f $MODDIR/.kex_prepared ]; then
     chroot $CH /bin/sh < $MODDIR/nhbt-kex-setup.sh >> $LOG 2>&1 && touch $MODDIR/.kex_prepared && echo "kex: chroot prepared" >> $LOG
