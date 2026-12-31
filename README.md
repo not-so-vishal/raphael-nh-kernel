@@ -68,6 +68,8 @@ su -c "/data/data/com.offsec.nethunter/scripts/usbarsenal reset"
 | Root Stack | `Magisk v31.1` (`Zygisk=1`), `Nohello v0.0.7`, `HMA-OSS oss-179` |
 | NetHunter Chroot | `Kali NetHunter v1.4.0` (`2026.3` arm64-full) |
 
+> **Development & Verification Note:** AI tools were used to assist with kernel debugging, patch adaptation, Magisk module scripting, and documentation in this project. Every kernel build, wrapper, and hardware feature (internal WCN3990 Bluetooth, internal Wi-Fi monitor/management injection, Safe USB HID `g2`, CARsenal/SDR subsystems, and Magisk/Zygisk stability) was self-tested live on a real `raphaelin` device and verified 100% working.
+
 ---
 
 ## References & Credits
