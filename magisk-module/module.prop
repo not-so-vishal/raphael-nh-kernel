@@ -1,6 +1,6 @@
 id=nh_raphael_extras
-name=NetHunter Raphael Extras (Internal BT + WiFi Auto + Safe HID)
+name=RockzzZ v1 — NetHunter Raphael Extras (Internal BT + WiFi Auto + Safe HID)
 version=v1.0
-versionCode=101
+versionCode=102
 author=not-so-vishal
-description=Redmi K20 Pro (raphael) NetHunter companion module: internal WCN3990 Bluetooth for Kali chroot (lazy auto-start wrappers + bt-on/bt-off/bt-scan/bt-status/bt-auto), automatic Android Wi-Fi toggle for airmon-ng/wifite, Safe USB Arsenal HID (g2) + Python3 HID fixes, and /system/bin/hid-keyboard.
+description=Companion Magisk module for RockzzZ v1 on Redmi K20 Pro (raphael): internal WCN3990 Bluetooth for Kali chroot (lazy auto-start wrappers + bt-on/bt-off/bt-scan/bt-status/bt-auto), automatic Android Wi-Fi toggle for airmon-ng/wifite, Safe USB Arsenal HID (g2) + Python3 HID fixes, and /system/bin/hid-keyboard.

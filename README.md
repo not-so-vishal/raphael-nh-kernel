@@ -1,6 +1,6 @@
-# Redmi K20 Pro (`raphael`) NetHunter Kernel — Android 17
+# RockzzZ v1 — Redmi K20 Pro (`raphael`) NetHunter Kernel (Android 17)
 
-Kali NetHunter `4.14.357-openela` kernel for **Xiaomi Redmi K20 Pro / Mi 9T Pro (`raphael` / `raphaelin`)** on **Android 17** (and compatible custom ROMs) with **internal Wi-Fi monitor mode**, **internal Wi-Fi packet injection**, **internal Bluetooth (`hci0` / BT injection & scanning)**, **Safe USB HID**, **CARsenal (CAN bus)**, and **Magisk** compatibility (`CONFIG_KSU=n`).
+**RockzzZ v1** (`4.14.357-openela-RockzzZ-v1`) is a Kali NetHunter kernel & companion Magisk module for **Xiaomi Redmi K20 Pro / Mi 9T Pro (`raphael` / `raphaelin`)** on **Android 17** (and compatible custom ROMs) with **internal Wi-Fi monitor mode**, **internal Wi-Fi packet injection**, **internal Bluetooth (`hci0` / BT scanning & injection + lazy auto-start)**, **Safe USB HID**, **CARsenal (CAN bus)**, and **Magisk** compatibility (`CONFIG_KSU=n`).
 
 ---
 
@@ -64,7 +64,7 @@ su -c "/data/data/com.offsec.nethunter/scripts/usbarsenal reset"
 |---|---|
 | Device | Xiaomi Redmi K20 Pro (`raphaelin` / `raphael`, SM8150) |
 | ROM | `Project_Infinity-X-4.1-raphael-23.10.2026` (Android 17, API 37) |
-| Kernel | `4.14.357-openela-Linyx-NH` (Proton Clang `13.0.0`, `CONFIG_KSU=n`) |
+| Kernel | `4.14.357-openela-RockzzZ-v1` (Proton Clang `13.0.0`, `CONFIG_KSU=n`) |
 | Root Stack | `Magisk v31.1` (`Zygisk=1`), `Nohello v0.0.7`, `HMA-OSS oss-179` |
 | NetHunter Chroot | `Kali NetHunter v1.4.0` (`2026.3` arm64-full) |
 

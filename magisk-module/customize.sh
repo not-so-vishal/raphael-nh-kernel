@@ -1,5 +1,5 @@
 #!/system/bin/sh
-ui_print "- Installing NetHunter Raphael Extras v1.0"
+ui_print "- Installing RockzzZ v1 — NetHunter Raphael Extras"
 ui_print "  * Internal WCN3990 Bluetooth helpers (crbtfw21/crnv21)"
 ui_print "  * Lazy BT wrappers + bt-on / bt-off / bt-scan / bt-status / bt-auto"
 ui_print "  * airmon-ng / wifite Android Wi-Fi wrappers"

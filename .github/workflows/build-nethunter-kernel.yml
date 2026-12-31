@@ -1,8 +1,18 @@
-name: Build Raphael NetHunter Kernel
+name: Build RockzzZ NetHunter Kernel
 
 on:
   workflow_dispatch:
     inputs:
+      kernel_name:
+        description: 'AnyKernel3 display name'
+        type: string
+        required: true
+        default: 'RockzzZ v1 NetHunter'
+      localversion:
+        description: 'Kernel CONFIG_LOCALVERSION suffix (e.g. -RockzzZ-v1)'
+        type: string
+        required: true
+        default: '-RockzzZ-v1'
       disable_ksu:
         description: 'Disable built-in KernelSU-Next (recommended if keeping Magisk)'
         type: boolean
@@ -138,6 +148,10 @@ jobs:
           if [ "${{ inputs.enable_internal_bt_extras }}" = "true" ]; then
             cat configs/raphael-nh-extras.config >> "$CFG"
           fi
+          if [ -n "${{ inputs.localversion }}" ]; then
+            sed -i '/^CONFIG_LOCALVERSION=/d' "$CFG"
+            printf '\nCONFIG_LOCALVERSION="%s"\n' "${{ inputs.localversion }}" >> "$CFG"
+          fi
           if [ "${{ inputs.disable_ksu }}" = "true" ]; then
             printf '\n# CONFIG_KSU is not set\n# CONFIG_KSU_SUSFS is not set\n' >> "$CFG"
           fi
@@ -146,15 +160,52 @@ jobs:
           fi
 
       - name: Build NetHunter kernel
+        env:
+          KBUILD_BUILD_USER: not-so-vishal
+          KBUILD_BUILD_HOST: RockzzZ
+          AK3_NAME: ${{ inputs.kernel_name }}
         run: |
           export TOOLCHAIN="$PWD/toolchain/proton-clang"
           export AK3="$PWD/AnyKernel3"
           cd kernel
+          python3 - << 'PY'
+          p = 'nethunter/build.sh'
+          txt = open(p).read()
+          old = '[ "$MODE" = nethunter ] && NAME="Linyx-NH NetHunter"'
+          new = '[ "$MODE" = nethunter ] && NAME="${AK3_NAME:-RockzzZ v1 NetHunter}"'
+          assert old in txt, "expected NAME line not found in nethunter/build.sh"
+          open(p, 'w').write(txt.replace(old, new, 1))
+          PY
           ./nethunter/build.sh nethunter
 
-      - name: Upload AnyKernel3 flashable zip
+      - name: Package companion Magisk module
+        run: |
+          mkdir -p dist
+          python3 - << 'PY'
+          import os, zipfile
+          src_dir = 'magisk-module'
+          out_zip = 'dist/nh-raphael-extras-v1.0.zip'
+          non_exec = {'module.prop', 'META-INF/com/google/android/updater-script'}
+          with zipfile.ZipFile(out_zip, 'w', compression=zipfile.ZIP_DEFLATED) as zf:
+              for root, dirs, files in os.walk(src_dir):
+                  dirs.sort()
+                  files.sort()
+                  for fn in files:
+                      full = os.path.join(root, fn)
+                      rel = os.path.relpath(full, src_dir).replace(os.sep, '/')
+                      zi = zipfile.ZipInfo(rel, date_time=(2026, 12, 31, 4, 0, 0))
+                      zi.compress_type = zipfile.ZIP_DEFLATED
+                      mode = 0o100644 if rel in non_exec else 0o100755
+                      zi.external_attr = mode << 16
+                      with open(full, 'rb') as f:
+                          zf.writestr(zi, f.read())
+          PY
+
+      - name: Upload AnyKernel3 flashable zip and Magisk module
         uses: actions/upload-artifact@v4
         with:
           name: raphael-nethunter-kernel
-          path: kernel/raphael-nethunter-*.zip
+          path: |
+            kernel/raphael-nethunter-*.zip
+            dist/nh-raphael-extras-v1.0.zip
           if-no-files-found: error
