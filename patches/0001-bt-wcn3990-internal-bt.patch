@@ -1,12 +1,13 @@
 diff --git a/drivers/bluetooth/btqca.c b/drivers/bluetooth/btqca.c
-index 6187863..c638750 100644
+index 6187863..1a3996a 100644
 --- a/drivers/bluetooth/btqca.c
 +++ b/drivers/bluetooth/btqca.c
-@@ -24,14 +24,15 @@
+@@ -24,14 +24,16 @@
  #include <net/bluetooth/hci_core.h>
  
  #include <linux/ctype.h>
 +#include <linux/tty.h>
++#include <linux/vmalloc.h>
  
  #include "btqca.h"
  #include "hci_uart.h"
@@ -20,7 +21,7 @@ index 6187863..c638750 100644
  
  #define QCA_BT_ADDR_FORMAT	"%04x:%02x:%06x"
  
-@@ -42,22 +43,23 @@ bdaddr_t qca_bdaddr = { { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff } };
+@@ -42,22 +44,23 @@ bdaddr_t qca_bdaddr = { { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff } };
  qca_enque_send_callback qca_enq_send_cb;
  
  static u64 qca_bt_version;
@@ -49,7 +50,7 @@ index 6187863..c638750 100644
  {
  	struct sk_buff *skb;
  	struct edl_hst_event_hdr *hst_edl;
-@@ -78,6 +80,12 @@ static int qca_patch_ver_req(struct hci_dev *hdev, u64 *qca_ver)
+@@ -78,6 +81,12 @@ static int qca_patch_ver_req(struct hci_dev *hdev, u64 *qca_ver)
  		return err;
  	}
  
@@ -62,7 +63,7 @@ index 6187863..c638750 100644
  	if (skb->data[0] != 0x00) {
  		BT_ERR("%s: Wrong packet received skb->data[0] = 0x%x",
  				hdev->name, skb->data[0]);
-@@ -88,7 +96,8 @@ static int qca_patch_ver_req(struct hci_dev *hdev, u64 *qca_ver)
+@@ -88,7 +97,8 @@ static int qca_patch_ver_req(struct hci_dev *hdev, u64 *qca_ver)
  		ver = (struct qca_version *)(rome_edl->data);
  		cancel_delayed_work(&hdev->cmd_timer);
  		BT_DBG("%s: QCA Got VSE", hdev->name);
@@ -72,7 +73,7 @@ index 6187863..c638750 100644
  		hst_edl = (struct edl_hst_event_hdr *)(skb->data);
  		ver = (struct qca_version *)(hst_edl->data);
  		BT_DBG("%s: QCA Got CC", hdev->name);
-@@ -104,33 +113,114 @@ static int qca_patch_ver_req(struct hci_dev *hdev, u64 *qca_ver)
+@@ -104,33 +114,114 @@ static int qca_patch_ver_req(struct hci_dev *hdev, u64 *qca_ver)
  	BT_INFO("%s: ROM    :0x%08x", hdev->name, le16_to_cpu(ver->rome_ver));
  	BT_INFO("%s: SOC    :0x%08x", hdev->name, le32_to_cpu(ver->soc_id));
  
@@ -196,7 +197,7 @@ index 6187863..c638750 100644
  }
  
  static void qca_tlv_check_data(struct rome_config *config,
-@@ -138,11 +228,9 @@ static void qca_tlv_check_data(struct rome_config *config,
+@@ -138,11 +229,9 @@ static void qca_tlv_check_data(struct rome_config *config,
  {
  	const u8 *data;
  	u32 type_len;
@@ -209,7 +210,7 @@ index 6187863..c638750 100644
  
  	tlv = (struct tlv_type_hdr *)fw->data;
  
-@@ -155,6 +243,9 @@ static void qca_tlv_check_data(struct rome_config *config,
+@@ -155,6 +244,9 @@ static void qca_tlv_check_data(struct rome_config *config,
  	switch (config->type) {
  	case TLV_TYPE_PATCH:
  		tlv_patch = (struct tlv_type_patch *)tlv->data;
@@ -219,7 +220,7 @@ index 6187863..c638750 100644
  		BT_DBG("Total Length\t\t : %d bytes",
  		       le32_to_cpu(tlv_patch->total_size));
  		BT_DBG("Patch Data Length\t : %d bytes",
-@@ -163,8 +254,8 @@ static void qca_tlv_check_data(struct rome_config *config,
+@@ -163,8 +255,8 @@ static void qca_tlv_check_data(struct rome_config *config,
  		       tlv_patch->format_version);
  		BT_DBG("Signature Algorithm\t : 0x%x",
  		       tlv_patch->signature);
@@ -230,7 +231,7 @@ index 6187863..c638750 100644
  		BT_DBG("Product ID\t\t : 0x%04x",
  		       le16_to_cpu(tlv_patch->product_id));
  		BT_DBG("Rom Build Version\t : 0x%04x",
-@@ -178,59 +269,24 @@ static void qca_tlv_check_data(struct rome_config *config,
+@@ -178,59 +270,24 @@ static void qca_tlv_check_data(struct rome_config *config,
  		break;
  
  	case TLV_TYPE_NVM:
@@ -306,7 +307,7 @@ index 6187863..c638750 100644
  		}
  		break;
  
-@@ -315,7 +371,7 @@ static int hst_tlv_send_segment_sync(struct hci_dev *hdev, int idx,
+@@ -315,7 +372,7 @@ static int hst_tlv_send_segment_sync(struct hci_dev *hdev, int idx,
  	memcpy(cmd + 2, data, seg_size);
  
  	skb = __hci_cmd_sync_ev(hdev, EDL_PATCH_CMD_OPCODE, seg_size + 2, cmd,
@@ -315,7 +316,7 @@ index 6187863..c638750 100644
  
  	if (IS_ERR(skb)) {
  		err = PTR_ERR(skb);
-@@ -499,6 +555,95 @@ static int hst_tlv_download_request(struct hci_dev *hdev,
+@@ -499,10 +556,101 @@ static int hst_tlv_download_request(struct hci_dev *hdev,
  }
  
  
@@ -411,18 +412,49 @@ index 6187863..c638750 100644
  static int qca_download_firmware(struct hci_dev *hdev,
  				  struct rome_config *config)
  {
-@@ -552,7 +697,9 @@ static int qca_download_firmware(struct hci_dev *hdev,
+ 	const struct firmware *fw;
++	struct firmware rw_fw;
++	u8 *buf = NULL;
+ 	u32 type_len, length;
+ 	struct tlv_type_hdr *tlv;
+ 	int ret;
+@@ -551,11 +699,23 @@ static int qca_download_firmware(struct hci_dev *hdev,
+ 		goto exit;
  	}
  
- 	qca_tlv_check_data(config, fw);
+-	qca_tlv_check_data(config, fw);
 -	if (qca_bt_version == ROME_VER_3_2)
+-		ret = rome_tlv_download_request(hdev, fw, config);
++	/* fw->data from request_firmware() may be mapped read-only; copy to writable buffer before NVM tag edits */
++	buf = vmalloc(fw->size);
++	if (!buf) {
++		ret = -ENOMEM;
++		goto exit;
++	}
++	memcpy(buf, fw->data, fw->size);
++	rw_fw = *fw;
++	rw_fw.data = buf;
++
++	qca_tlv_check_data(config, &rw_fw);
 +	if (config->is_cherokee)
-+		ret = cherokee_tlv_download_request(hdev, fw, config);
++		ret = cherokee_tlv_download_request(hdev, &rw_fw, config);
 +	else if (qca_bt_version == ROME_VER_3_2)
- 		ret = rome_tlv_download_request(hdev, fw, config);
++		ret = rome_tlv_download_request(hdev, &rw_fw, config);
  	else if (qca_bt_version == HST_VER_2_0 || qca_bt_version == GNA_VER_2_0)
- 		ret = hst_tlv_download_request(hdev, fw, config);
-@@ -631,11 +778,12 @@ static void qca_get_bda(struct hci_dev *hdev, const char *str, bdaddr_t *bda)
+-		ret = hst_tlv_download_request(hdev, fw, config);
++		ret = hst_tlv_download_request(hdev, &rw_fw, config);
+ 
+ 	if (ret)
+ 		BT_ERR("Failed to download FW: error = (%d)", ret);
+@@ -564,6 +724,7 @@ static int qca_download_firmware(struct hci_dev *hdev,
+ 			(config->type == TLV_TYPE_PATCH) ? "Patch" : "NVM");
+ 
+ exit:
++	vfree(buf);
+ 	release_firmware(fw);
+ 	return ret;
+ }
+@@ -631,11 +792,12 @@ static void qca_get_bda(struct hci_dev *hdev, const char *str, bdaddr_t *bda)
  		bda->b[4], bda->b[3], bda->b[2], bda->b[1], bda->b[0]);
  }
  
@@ -438,7 +470,7 @@ index 6187863..c638750 100644
  	int err;
  
  	BT_DBG("%s: QCA setup on UART", hdev->name);
-@@ -647,35 +795,53 @@ int qca_uart_setup_rome(struct hci_dev *hdev, uint8_t baudrate,
+@@ -647,35 +809,53 @@ int qca_uart_setup_rome(struct hci_dev *hdev, uint8_t baudrate,
  
  	qca_enq_send_cb = callback;
  
@@ -503,7 +535,7 @@ index 6187863..c638750 100644
  
  	err = qca_download_firmware(hdev, &config);
  	if (err < 0) {
-@@ -688,15 +854,21 @@ int qca_uart_setup_rome(struct hci_dev *hdev, uint8_t baudrate,
+@@ -688,15 +868,21 @@ int qca_uart_setup_rome(struct hci_dev *hdev, uint8_t baudrate,
  
  	/* Download NVM configuration */
  	config.type = TLV_TYPE_NVM;
@@ -528,7 +560,7 @@ index 6187863..c638750 100644
  
  	err = qca_download_firmware(hdev, &config);
  	if (err < 0) {
-@@ -706,7 +878,7 @@ int qca_uart_setup_rome(struct hci_dev *hdev, uint8_t baudrate,
+@@ -706,7 +892,7 @@ int qca_uart_setup_rome(struct hci_dev *hdev, uint8_t baudrate,
  
  	err = qca_patch_ver_req(hdev, &qca_ver);
  	if (err < 0 || qca_ver == 0) {
@@ -537,7 +569,7 @@ index 6187863..c638750 100644
  		return err;
  	}
  
-@@ -722,6 +894,13 @@ int qca_uart_setup_rome(struct hci_dev *hdev, uint8_t baudrate,
+@@ -722,6 +908,13 @@ int qca_uart_setup_rome(struct hci_dev *hdev, uint8_t baudrate,
  
  	return 0;
  }
