@@ -43,7 +43,7 @@ case "$CMD" in
     mkdir -p "${LOCK%/*}" 2>/dev/null
     (
       command -v flock >/dev/null 2>&1 && flock -x 9
-      android_exec "$(pick_script nh-bt-start.sh)" </dev/null
+      android_exec "$(pick_script nh-bt-start.sh)" </dev/null 9>&-
     ) 9>"$LOCK"
     ;;
   bt-off)
@@ -80,7 +80,7 @@ case "$CMD" in
       (
         command -v flock >/dev/null 2>&1 && flock -x 9
         hci_present && exit 0
-        android_exec "$(pick_script nh-bt-start.sh)" </dev/null
+        android_exec "$(pick_script nh-bt-start.sh)" </dev/null 9>&-
       ) 9>"$LOCK" || exit $?
     fi
     android_exec "$(pick_script nh-bt-scan.sh "$SECS $FLAG")" </dev/null

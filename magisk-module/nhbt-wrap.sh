@@ -91,7 +91,7 @@ rc=0
   fi
   hci_present && exit 0
   echo "bt ($TOOL): starting internal WCN3990 Bluetooth for Kali (run 'bt-off' to restore Android BT)..." >&2
-  android_exec 'if [ -f /data/adb/modules/nh_raphael_extras/nh-bt-start.sh ]; then S=/data/adb/modules/nh_raphael_extras/nh-bt-start.sh; else S=/data/local/tmp/nh-bt-start.sh; fi; [ -f "$S" ] && exec sh "$S" || { echo "X nh-bt-start.sh not found" >&2; exit 1; }' </dev/null >&2
+  android_exec 'if [ -f /data/adb/modules/nh_raphael_extras/nh-bt-start.sh ]; then S=/data/adb/modules/nh_raphael_extras/nh-bt-start.sh; else S=/data/local/tmp/nh-bt-start.sh; fi; [ -f "$S" ] && exec sh "$S" || { echo "X nh-bt-start.sh not found" >&2; exit 1; }' </dev/null >&2 9>&-
 ) 9>"$LOCK" || rc=$?
 
 if [ "$rc" -ne 0 ] || ! hci_present; then
